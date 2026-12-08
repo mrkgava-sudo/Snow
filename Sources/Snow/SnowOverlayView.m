@@ -81,7 +81,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         _rainLayer.shadowOffset = CGSizeZero;
         [self.layer addSublayer:_rainLayer];
         [self buildSnowman];
-        [self createParticles:105];
+        [self createParticles:72];
     }
     return self;
 }
@@ -112,7 +112,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     head.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
     head.layer.borderWidth = 0.7;
 
-    UIColor *hatColor = [UIColor colorWithRed:0.19 green:0.19 blue:0.19 alpha:1];
+    UIColor *hatColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.29 alpha:1];
     part(CGRectMake(8, 7, 31, 5), hatColor, 2);
     part(CGRectMake(15, 0, 17, 10), hatColor, 2);
     for (NSNumber *x in @[@18,@28]) part(CGRectMake(x.doubleValue, 19, 3, 3), UIColor.darkGrayColor, 1.5);
@@ -283,7 +283,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             drop.velocityX = self.wind * 0.12 - 12.0;
         }
         [self.particles removeAllObjects];
-        [self createParticles:(NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220)];
+        [self createParticles:(NSUInteger)SnowClamp(round(72.0 * [SnowSettings intensity]), 26, 220)];
         [self rebuildSnowman];
     }
 }
