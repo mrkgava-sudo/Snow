@@ -103,6 +103,26 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     nose.layer.cornerRadius = 1.5;
     [figure addSubview:nose];
 
+    UIView *scarf = [[UIView alloc] initWithFrame:CGRectMake(10, 34, 29, 4)];
+    scarf.backgroundColor = [UIColor colorWithRed:0.72 green:0.19 blue:0.22 alpha:1];
+    scarf.layer.cornerRadius = 2;
+    [figure addSubview:scarf];
+    UIView *scarfTail = [[UIView alloc] initWithFrame:CGRectMake(32, 35, 4, 10)];
+    scarfTail.backgroundColor = scarf.backgroundColor;
+    scarfTail.layer.cornerRadius = 2;
+    [figure addSubview:scarfTail];
+
+    UIView *leftArm = [[UIView alloc] initWithFrame:CGRectMake(0, 43, 13, 2)];
+    leftArm.backgroundColor = [UIColor colorWithRed:0.36 green:0.23 blue:0.15 alpha:1];
+    leftArm.layer.cornerRadius = 1;
+    leftArm.transform = CGAffineTransformMakeRotation(-0.25);
+    [figure addSubview:leftArm];
+    UIView *rightArm = [[UIView alloc] initWithFrame:CGRectMake(35, 42, 13, 2)];
+    rightArm.backgroundColor = leftArm.backgroundColor;
+    rightArm.layer.cornerRadius = 1;
+    rightArm.transform = CGAffineTransformMakeRotation(0.25);
+    [figure addSubview:rightArm];
+
     for (NSInteger i = 0; i < 2; i++) {
         UIView *button = [[UIView alloc] initWithFrame:CGRectMake(22, 40 + i * 9, 3, 3)];
         button.backgroundColor = [UIColor darkGrayColor];
