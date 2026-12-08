@@ -335,7 +335,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             // Build a small, irregular, filled snow cap. The shape is stable
             // for this panel, so it does not shimmer between accumulation scans.
             NSUInteger bumps = (NSUInteger)MAX(4, MIN(12, floor(span / 24.0)));
-            CGFloat seed = (CGFloat)((uintptr_t)(__bridge void *)view % 997) * 0.013;
+            CGFloat seed = (CGFloat)(view.hash % 997) * 0.013;
             [path moveToPoint:CGPointMake(left, y + 4.0)];
             [path addLineToPoint:CGPointMake(left, y + 2.1)];
             for (NSUInteger i = 0; i < bumps; i++) {
