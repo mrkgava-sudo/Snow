@@ -50,10 +50,52 @@ jobs:
           file build/Snow.dylib
           xcrun --sdk iphoneos nm -gU build/Snow.dylib | grep -E 'SnowLibraryLoaded|_OBJC_CLASS_\$_SnowOverlay' || true
 
+      - name: Package jailbreak .deb
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v dpkg-deb >/dev/null 2>&1; then
+            brew install dpkg
+          fi
+          PKG="build/package"
+          mkdir -p "$PKG/DEBIAN" "$PKG/Library/MobileSubstrate/DynamicLibraries"
+          install -m 755 build/Snow.dylib "$PKG/Library/MobileSubstrate/DynamicLibraries/Snow.dylib"
+          cat > "$PKG/DEBIAN/control" <<'EOF'
+          Package: com.soroka.snow
+          Name: Snow
+          Version: 1.0.0
+          Architecture: iphoneos-arm
+          Description: Animated snow overlay for jailbroken iOS apps
+          Maintainer: Snow Project
+          Author: Snow Project
+          Section: Tweaks
+          Depends: mobilesubstrate | ellekit
+          EOF
+          cat > "$PKG/Library/MobileSubstrate/DynamicLibraries/Snow.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>Filter</key>
+            <dict>
+              <key>Bundles</key>
+              <array>
+                <string>*</string>
+              </array>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+          dpkg-deb --build --root-owner-group "$PKG" build/Snow_1.0.0_iphoneos-arm.deb
+          dpkg-deb --info build/Snow_1.0.0_iphoneos-arm.deb
+          dpkg-deb --contents build/Snow_1.0.0_iphoneos-arm.deb
+
       - name: Upload dylib
         uses: actions/upload-artifact@v4
         with:
           name: Snow-iOS-arm64
-          path: build/Snow.dylib
+          path: |
+            build/Snow.dylib
+            build/Snow_1.0.0_iphoneos-arm.deb
           if-no-files-found: error
           retention-days: 14
