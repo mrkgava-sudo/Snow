@@ -296,7 +296,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     BOOL isSurface = isBar || isCell ||
         ((hasVisibleBackground || hasImage || view.layer.contents != nil) &&
          w >= 72.0 && h >= 34.0 && h <= 300.0 &&
-         (corner >= 4.0 || hasVisibleBackground || isSurface));
+         (corner >= 4.0 || hasVisibleBackground || isCell || isBar));
 
     // Do not mistake the full-screen controller/root view for a snow-covered card.
     if (view == hostWindow.rootViewController.view) isSurface = isBar || isCell;
