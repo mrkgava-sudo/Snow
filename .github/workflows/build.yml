@@ -42,6 +42,7 @@ jobs:
             -I Sources/Snow \
             Sources/Snow/SnowEntry.m \
             Sources/Snow/SnowOverlayView.m \
+            Sources/Snow/SnowSettings.m \
             -framework UIKit \
             -framework QuartzCore \
             -framework CoreMotion \
