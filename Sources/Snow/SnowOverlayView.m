@@ -282,43 +282,67 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
                  [view isKindOfClass:UISearchBar.class];
     BOOL isCell = [view isKindOfClass:UITableViewCell.class] ||
                   [view isKindOfClass:UICollectionViewCell.class];
-    BOOL isControl = [view isKindOfClass:UIControl.class] ||
-                     [view isKindOfClass:UILabel.class] ||
-                     [view isKindOfClass:UIImageView.class] ||
-                     [view isKindOfClass:UITextField.class] ||
-                     [view isKindOfClass:UITextView.class];
-    UIColor *background = view.backgroundColor;
-    BOOL hasVisibleBackground = background && CGColorGetAlpha(background.CGColor) > 0.10;
-    BOOL hasSurface = isBar || isCell || isControl || hasVisibleBackground || view.layer.contents != nil;
 
-    // Include ordinary app panels, buttons, cards, cells and image-backed objects,
-    // not just the four standard UIKit bars.
-    CGFloat minWidth = isBar ? self.bounds.size.width * 0.30 : 34.0;
-    BOOL suitableSize = view.bounds.size.width >= minWidth &&
-                        view.bounds.size.height >= 14 &&
-                        view.bounds.size.height <= 220;
-    if (hasSurface && suitableSize) {
-        // Convert directly between the two windows in the same scene. The previous
-        // screen-coordinate round trip could offset the snow caps or move them offscreen.
+    UIColor *background = view.backgroundColor;
+    BOOL hasVisibleBackground = background && CGColorGetAlpha(background.CGColor) > 0.14;
+    BOOL hasImage = [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image != nil;
+    CGFloat w = CGRectGetWidth(view.bounds);
+    CGFloat h = CGRectGetHeight(view.bounds);
+    CGFloat corner = view.layer.cornerRadius;
+
+    // Select the outer visual surface (card/panel/button/cell), not its labels,
+    // icons and nested controls. Once a surface is selected, do not visit children:
+    // this guarantees one continuous snow cap per object.
+    BOOL isSurface = isBar || isCell ||
+        ((hasVisibleBackground || hasImage || view.layer.contents != nil) &&
+         w >= 72.0 && h >= 34.0 && h <= 300.0 &&
+         (corner >= 4.0 || hasVisibleBackground || isSurface));
+
+    // Do not mistake the full-screen controller/root view for a snow-covered card.
+    if (view == hostWindow.rootViewController.view) isSurface = isBar || isCell;
+
+    if (isSurface) {
         CGRect inHostWindow = [view convertRect:view.bounds toView:hostWindow];
         CGRect rect = [hostWindow convertRect:inHostWindow toWindow:self.window];
         rect = CGRectIntersection(rect, self.bounds);
-        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= minWidth) {
+        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= 24.0) {
             CGFloat left = CGRectGetMinX(rect);
             CGFloat right = CGRectGetMaxX(rect);
-            CGFloat y = CGRectGetMinY(rect) + 0.5;
-            CGFloat mid = (left + right) * 0.5;
-            CGFloat localThickness = MIN(thickness, MAX(1.5, CGRectGetHeight(rect) * 0.12));
-            [path moveToPoint:CGPointMake(left, y)];
-            [path addLineToPoint:CGPointMake(left, y + localThickness)];
-            [path addQuadCurveToPoint:CGPointMake(mid, y + localThickness * 0.72)
-                         controlPoint:CGPointMake(left + (right-left)*0.22, y + localThickness * 0.2)];
-            [path addQuadCurveToPoint:CGPointMake(right, y + localThickness)
-                         controlPoint:CGPointMake(right - (right-left)*0.18, y + localThickness * 0.15)];
-            [path addLineToPoint:CGPointMake(right, y)];
+            CGFloat top = CGRectGetMinY(rect);
+            CGFloat width = right - left;
+            CGFloat radius = MIN(corner, MIN(width * 0.18, CGRectGetHeight(rect) * 0.45));
+            if (isBar) radius = MIN(12.0, CGRectGetHeight(rect) * 0.25);
+            CGFloat depth = MIN(thickness + 2.0, MAX(2.5, CGRectGetHeight(rect) * 0.10));
+            CGFloat inset = MIN(radius, width * 0.08);
+
+            // A single filled, softly uneven snowdrift that follows the object's
+            // complete top edge, with rounded ends rather than separate white strokes.
+            [path moveToPoint:CGPointMake(left, top + radius)];
+            [path addQuadCurveToPoint:CGPointMake(left + inset, top + 0.4)
+                         controlPoint:CGPointMake(left, top + 0.4)];
+            CGFloat segment = width / 4.0;
+            [path addCurveToPoint:CGPointMake(left + segment, top + 0.2)
+                    controlPoint1:CGPointMake(left + segment * 0.28, top - 1.8)
+                    controlPoint2:CGPointMake(left + segment * 0.72, top + 1.0)];
+            [path addCurveToPoint:CGPointMake(left + segment * 2.0, top + 0.3)
+                    controlPoint1:CGPointMake(left + segment * 1.28, top + 1.5)
+                    controlPoint2:CGPointMake(left + segment * 1.72, top - 1.4)];
+            [path addCurveToPoint:CGPointMake(left + segment * 3.0, top + 0.1)
+                    controlPoint1:CGPointMake(left + segment * 2.28, top - 1.2)
+                    controlPoint2:CGPointMake(left + segment * 2.72, top + 1.3)];
+            [path addCurveToPoint:CGPointMake(right - inset, top + 0.4)
+                    controlPoint1:CGPointMake(left + segment * 3.28, top + 1.2)
+                    controlPoint2:CGPointMake(right - inset * 0.35, top - 1.6)];
+            [path addQuadCurveToPoint:CGPointMake(right, top + radius)
+                         controlPoint:CGPointMake(right, top + 0.4)];
+            [path addLineToPoint:CGPointMake(right, top + radius + depth)];
+            [path addQuadCurveToPoint:CGPointMake(left, top + radius + depth)
+                         controlPoint:CGPointMake((left + right) * 0.5, top + radius + depth + 1.2)];
             [path closePath];
         }
+        return;
     }
+
     for (UIView *child in view.subviews) {
         [self appendSnowCapsInView:child hostWindow:hostWindow path:path thickness:thickness];
     }
