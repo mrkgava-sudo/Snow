@@ -274,8 +274,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
                         seen:(NSHashTable<UIView *> *)seen {
     if (!view || *visited >= 260 || *count >= 70) return;
     (*visited)++;
-    if (view.hidden || view.alpha < 0.08 || view.window == self.window ||
-        !CGAffineTransformIsIdentity(view.transform)) return;
+    if (view.hidden || view.alpha < 0.08 || view.window == self.window) return;
 
     if ([view isKindOfClass:UILabel.class] ||
         [view isKindOfClass:UITextField.class] ||
@@ -306,7 +305,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         BOOL nearlyFullScreen = rect.size.width > self.bounds.size.width * 0.94 &&
                                 rect.size.height > self.bounds.size.height * 0.92;
         if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && !nearlyFullScreen &&
-            rect.origin.y >= -1.0 && rect.size.width >= 110.0) {
+            rect.size.width >= 110.0) {
             [seen addObject:view];
             CAShapeLayer *cap = [self.snowCaps objectForKey:view];
             if (!cap) {
