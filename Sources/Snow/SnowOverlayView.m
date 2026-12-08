@@ -162,7 +162,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     p.rotation = 0;
     p.rotationSpeed = -2 + (arc4random_uniform(100) / 100.0) * 4;
     p.life = 1.0;
-    p.isRain = self.rainMode;
+    p.isRain = NO;
 }
 
 - (void)start {
