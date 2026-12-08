@@ -26,7 +26,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
 
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
-@property(nonatomic,strong) CAShapeLayer *accumulationLayer;
+@property(nonatomic,strong) CALayer *accumulationLayer;
+@property(nonatomic,strong) NSMapTable<UIView *, CAShapeLayer *> *snowCaps;
 @property(nonatomic) CFTimeInterval nextAccumulationScan;
 
 @property(nonatomic,strong) UIView *snowman;
@@ -71,18 +72,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
         // A separate, static layer keeps the thin snow caps independent from
         // the animated flakes. Its path is rebuilt only a few times per second.
-        _accumulationLayer = [CAShapeLayer layer];
-        _accumulationLayer.fillColor = [UIColor colorWithWhite:0.98 alpha:0.94].CGColor;
-        _accumulationLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.58].CGColor;
-        _accumulationLayer.lineWidth = 0.7;
-        _accumulationLayer.lineJoin = kCALineJoinRound;
-        _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
-        _accumulationLayer.shadowOpacity = 0.24;
-        _accumulationLayer.shadowRadius = 2.0;
-        _accumulationLayer.shadowOffset = CGSizeMake(0, 0.6);
-        // Core Animation keeps this mostly-static snow cap cached between scans.
-        _accumulationLayer.shouldRasterize = YES;
-        _accumulationLayer.rasterizationScale = UIScreen.mainScreen.scale;
+        _accumulationLayer = [CALayer layer];
+        _accumulationLayer.frame = self.bounds;
+        _accumulationLayer.masksToBounds = YES;
+        _snowCaps = [NSMapTable weakToStrongObjectsMapTable];
         [self.layer addSublayer:_accumulationLayer];
 
         [self buildSnowman];
@@ -276,22 +269,17 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 }
 
 - (void)appendSnowForView:(UIView *)view
-                      toPath:(UIBezierPath *)path
                        count:(NSUInteger *)count
-                     visited:(NSUInteger *)visited {
+                     visited:(NSUInteger *)visited
+                        seen:(NSHashTable<UIView *> *)seen {
     if (!view || *visited >= 260 || *count >= 70) return;
     (*visited)++;
-
     if (view.hidden || view.alpha < 0.08 || view.window == self.window ||
         !CGAffineTransformIsIdentity(view.transform)) return;
 
-    // Text is intentionally excluded: snow belongs on visible surfaces,
-    // not on glyphs or input controls.
     if ([view isKindOfClass:UILabel.class] ||
         [view isKindOfClass:UITextField.class] ||
-        [view isKindOfClass:UITextView.class]) {
-        return;
-    }
+        [view isKindOfClass:UITextView.class]) return;
 
     CGFloat backgroundAlpha = view.layer.backgroundColor
         ? CGColorGetAlpha(view.layer.backgroundColor) : 0.0;
@@ -313,31 +301,38 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
     if (hasPanelSurface && view.bounds.size.width >= 120.0 &&
         view.bounds.size.height >= 60.0) {
-        // Convert through screen coordinates because the overlay and app
-        // are hosted in separate passthrough windows.
         CGRect screenRect = [view convertRect:view.bounds toView:nil];
         CGRect rect = [self.window convertRect:screenRect fromWindow:nil];
-        CGRect clipped = CGRectIntersection(rect, self.bounds);
         BOOL nearlyFullScreen = rect.size.width > self.bounds.size.width * 0.94 &&
                                 rect.size.height > self.bounds.size.height * 0.92;
-
-        if (!CGRectIsNull(clipped) && !CGRectIsEmpty(clipped) &&
-            !nearlyFullScreen && rect.origin.y >= -1.0 &&
-            clipped.size.width >= 110.0) {
-            CGFloat x = clipped.origin.x;
-            CGFloat y = rect.origin.y;
-            CGFloat width = clipped.size.width;
+        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && !nearlyFullScreen &&
+            rect.origin.y >= -1.0 && rect.size.width >= 110.0) {
+            [seen addObject:view];
+            CAShapeLayer *cap = [self.snowCaps objectForKey:view];
+            if (!cap) {
+                cap = [CAShapeLayer layer];
+                cap.fillColor = [UIColor colorWithWhite:0.98 alpha:0.94].CGColor;
+                cap.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.58].CGColor;
+                cap.lineWidth = 0.7;
+                cap.lineJoin = kCALineJoinRound;
+                cap.shadowColor = UIColor.whiteColor.CGColor;
+                cap.shadowOpacity = 0.24;
+                cap.shadowRadius = 2.0;
+                cap.shadowOffset = CGSizeMake(0, 0.6);
+                cap.shouldRasterize = YES;
+                cap.rasterizationScale = UIScreen.mainScreen.scale;
+                [self.accumulationLayer addSublayer:cap];
+                [self.snowCaps setObject:cap forKey:view];
+            }
+            CGFloat width = view.bounds.size.width;
             CGFloat inset = MIN(5.0, width * 0.025);
-            CGFloat left = x + inset;
-            CGFloat right = x + width - inset;
+            CGFloat left = inset, right = width - inset;
             CGFloat span = right - left;
-
-            // Build a small, irregular, filled snow cap. The shape is stable
-            // for this panel, so it does not shimmer between accumulation scans.
             NSUInteger bumps = (NSUInteger)MAX(4, MIN(12, floor(span / 24.0)));
             CGFloat seed = (CGFloat)(view.hash % 997) * 0.013;
-            [path moveToPoint:CGPointMake(left, y + 4.0)];
-            [path addLineToPoint:CGPointMake(left, y + 2.1)];
+            UIBezierPath *snowPath = [UIBezierPath bezierPath];
+            [snowPath moveToPoint:CGPointMake(left, 4.0)];
+            [snowPath addLineToPoint:CGPointMake(left, 2.1)];
             for (NSUInteger i = 0; i < bumps; i++) {
                 CGFloat t0 = (CGFloat)i / (CGFloat)bumps;
                 CGFloat t1 = (CGFloat)(i + 1) / (CGFloat)bumps;
@@ -345,50 +340,70 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
                 CGFloat x1 = left + span * t1;
                 CGFloat mid = (x0 + x1) * 0.5;
                 CGFloat mound = 1.0 + 1.7 * (0.5 + 0.5 * sin(seed + i * 1.71));
-                [path addQuadCurveToPoint:CGPointMake(x1, y + 2.2)
-                             controlPoint:CGPointMake(mid, y - mound)];
+                [snowPath addQuadCurveToPoint:CGPointMake(x1, 2.2)
+                                controlPoint:CGPointMake(mid, -mound)];
             }
-            [path addLineToPoint:CGPointMake(right, y + 5.0)];
-            [path addQuadCurveToPoint:CGPointMake(left, y + 4.0)
-                         controlPoint:CGPointMake((left + right) * 0.5, y + 7.0)];
-            [path closePath];
+            [snowPath addLineToPoint:CGPointMake(right, 5.0)];
+            [snowPath addQuadCurveToPoint:CGPointMake(left, 4.0)
+                            controlPoint:CGPointMake(width * 0.5, 7.0)];
+            [snowPath closePath];
+            cap.path = snowPath.CGPath;
+            cap.bounds = CGRectMake(0, -8, width, 16);
             (*count)++;
         }
     }
 
     for (UIView *child in view.subviews) {
         if (*visited >= 260 || *count >= 70) break;
-        [self appendSnowForView:child toPath:path count:count visited:visited];
+        [self appendSnowForView:child count:count visited:visited seen:seen];
+    }
+}
+
+- (void)syncAccumulationPositions {
+    if (![SnowSettings isAccumulationEnabled] || !self.window) return;
+    for (UIView *view in self.snowCaps.keyEnumerator) {
+        CAShapeLayer *cap = [self.snowCaps objectForKey:view];
+        if (!cap || !view.window || view.hidden || view.alpha < 0.08) {
+            cap.hidden = YES;
+            continue;
+        }
+        CGRect screenRect = [view convertRect:view.bounds toView:nil];
+        CGRect rect = [self.window convertRect:screenRect fromWindow:nil];
+        cap.frame = CGRectMake(rect.origin.x, rect.origin.y, rect.size.width, 16.0);
+        cap.hidden = CGRectIsNull(rect) || CGRectIsEmpty(rect) ||
+                     !CGRectIntersectsRect(rect, self.bounds);
     }
 }
 
 - (void)refreshAccumulation {
     if (![SnowSettings isAccumulationEnabled]) {
-        self.accumulationLayer.path = nil;
+        for (CALayer *cap in self.accumulationLayer.sublayers) [cap removeFromSuperlayer];
+        self.snowCaps = [NSMapTable weakToStrongObjectsMapTable];
         self.accumulationLayer.opacity = 0.0;
         return;
     }
 
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    NSUInteger count = 0;
-    NSUInteger visited = 0;
+    NSHashTable<UIView *> *seen = [NSHashTable weakObjectsHashTable];
+    NSUInteger count = 0, visited = 0;
     NSArray<UIWindow *> *windows = nil;
-
-    if (@available(iOS 13.0, *)) {
-        windows = self.window.windowScene.windows;
-    } else {
-        windows = UIApplication.sharedApplication.windows;
-    }
+    if (@available(iOS 13.0, *)) windows = self.window.windowScene.windows;
+    else windows = UIApplication.sharedApplication.windows;
 
     for (UIWindow *window in windows) {
         if (window == self.window || window.hidden || window.alpha < 0.05 ||
             window.windowLevel > UIWindowLevelNormal) continue;
         UIView *root = window.rootViewController.view;
-        if (root) [self appendSnowForView:root toPath:path count:&count visited:&visited];
+        if (root) [self appendSnowForView:root count:&count visited:&visited seen:seen];
         if (count >= 70 || visited >= 260) break;
     }
 
-    self.accumulationLayer.path = path.CGPath;
+    for (UIView *oldView in self.snowCaps.keyEnumerator.allObjects) {
+        if (![seen containsObject:oldView]) {
+            [[self.snowCaps objectForKey:oldView] removeFromSuperlayer];
+            [self.snowCaps removeObjectForKey:oldView];
+        }
+    }
+    [self syncAccumulationPositions];
     self.accumulationLayer.opacity = 1.0;
 }
 
@@ -442,8 +457,9 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
 
-    // Refresh the static accumulation layer occasionally, independently of
-    // the 60 FPS particle path. The snow caps remain cached between scans.
+    // Move existing cached snow-cap layers with their panels every frame.
+    // Their shape paths are not regenerated during a swipe.
+    [self syncAccumulationPositions];
     if (now >= self.nextAccumulationScan) {
         [self refreshAccumulation];
         self.nextAccumulationScan = now + 1.25;
