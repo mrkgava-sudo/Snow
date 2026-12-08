@@ -10,6 +10,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CGFloat radius;
 @property(nonatomic) CGFloat speed;
 @property(nonatomic) CGFloat drift;
+@property(nonatomic) CGFloat velocityX;
 @property(nonatomic) CGFloat phase;
 @property(nonatomic) CGFloat rotation;
 @property(nonatomic) CGFloat rotationSpeed;
@@ -118,6 +119,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     p.radius = 0.8 + (arc4random_uniform(100) / 100.0) * 2.2;
     p.speed = 22 + (arc4random_uniform(100) / 100.0) * 54;
     p.drift = -9 + (arc4random_uniform(100) / 100.0) * 18;
+    p.velocityX = p.drift;
     p.phase = arc4random_uniform(628) / 100.0;
     p.rotation = 0;
     p.rotationSpeed = -2 + (arc4random_uniform(100) / 100.0) * 4;
@@ -177,8 +179,9 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         p.rotation += p.rotationSpeed * dt;
         CGFloat sway = sin(p.phase) * (5 + p.radius * 2);
         // Velocity eases toward wind + device tilt, giving the flakes visible inertia.
-        CGFloat vx = self.wind + p.drift + self.gravityX * 22;
-        p.position = CGPointMake(p.position.x + (vx + sway - (p.position.x - (p.position.x + vx*dt)) / MAX(dt,0.001) * 0.12) * dt,
+        CGFloat desiredVx = self.wind + p.drift + self.gravityX * 22 + sway;
+        p.velocityX += (desiredVx - p.velocityX) * MIN(1, dt * 1.8);
+        p.position = CGPointMake(p.position.x + p.velocityX * dt,
                                  p.position.y + (p.speed + self.gravityY * 12) * dt);
         if (p.position.y > height + 8 || p.position.x < -12 || p.position.x > width + 12) {
             [self resetParticle:p randomY:NO];
