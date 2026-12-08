@@ -5,8 +5,8 @@
 @end
 @implementation SnowPassthroughWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
-    return hit == self.rootViewController.view ? nil : hit;
+    // This window is decorative only. Returning nil lets the app below receive every touch.
+    return nil;
 }
 @end
 
@@ -59,7 +59,7 @@
             window.frame = windowScene.coordinateSpace.bounds;
             window.backgroundColor = UIColor.clearColor;
             window.opaque = NO;
-            window.windowLevel = UIWindowLevelStatusBar + 1;
+            window.windowLevel = UIWindowLevelNormal + 1;
             window.rootViewController = [SnowOverlayController new];
             window.userInteractionEnabled = YES;
             [self.windows addObject:window];
