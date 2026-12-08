@@ -206,8 +206,9 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
     if (arc4random_uniform(500) == 0) self.targetWind = -24 + arc4random_uniform(4800) / 100.0;
     CGFloat windScale = [SnowSettings windStrength];
-    CGFloat windTarget = (self.targetWind + self.gravityX * 34) * windScale;
-    self.wind += (windTarget - self.wind) * MIN(1, dt * 0.75);
+    // Stronger tilt response: flakes react noticeably even to small phone movements.
+    CGFloat windTarget = (self.targetWind + self.gravityX * 78) * windScale;
+    self.wind += (windTarget - self.wind) * MIN(1, dt * 1.45);
 
     NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
     while (self.particles.count < desiredCount) [self createParticles:1];
@@ -220,10 +221,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         p.rotation += p.rotationSpeed * dt;
         CGFloat sway = sin(p.phase) * (5 + p.radius * 2);
         // Velocity eases toward wind + device tilt, giving the flakes visible inertia.
-        CGFloat desiredVx = self.wind + p.drift + self.gravityX * 22 + sway;
-        p.velocityX += (desiredVx - p.velocityX) * MIN(1, dt * 1.8);
+        CGFloat desiredVx = self.wind + p.drift + self.gravityX * 48 + sway;
+        p.velocityX += (desiredVx - p.velocityX) * MIN(1, dt * 3.2);
         p.position = CGPointMake(p.position.x + p.velocityX * dt,
-                                 p.position.y + (p.speed + self.gravityY * 12) * dt);
+                                 p.position.y + (p.speed + self.gravityY * 27) * dt);
         if (p.position.y > height + 8 || p.position.x < -12 || p.position.x > width + 12) {
             [self resetParticle:p randomY:NO];
             continue;
@@ -264,7 +265,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 - (void)refreshAccumulation {
     if (!self.window || !self.window.windowScene) return;
     UIBezierPath *snowCaps = [UIBezierPath bezierPath];
-    CGFloat thickness = 1.2 + self.accumulationAmount * 2.8;
+    CGFloat thickness = 2.0 + self.accumulationAmount * 4.8;
     for (UIWindow *hostWindow in self.window.windowScene.windows) {
         if (hostWindow == self.window || hostWindow.hidden || !hostWindow.rootViewController.view) continue;
         [self appendSnowCapsInView:hostWindow.rootViewController.view hostWindow:hostWindow path:snowCaps thickness:thickness];
@@ -273,31 +274,54 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 }
 
 - (void)appendSnowCapsInView:(UIView *)view hostWindow:(UIWindow *)hostWindow path:(UIBezierPath *)path thickness:(CGFloat)thickness {
-    if (view.hidden || view.alpha < 0.08) return;
+    if (view.hidden || view.alpha < 0.08 || view.bounds.size.width < 18 || view.bounds.size.height < 12) return;
 
     BOOL isBar = [view isKindOfClass:UITabBar.class] ||
                  [view isKindOfClass:UINavigationBar.class] ||
                  [view isKindOfClass:UIToolbar.class] ||
                  [view isKindOfClass:UISearchBar.class];
-    if (isBar && view.bounds.size.width >= self.bounds.size.width * 0.38 &&
-        CGRectGetHeight(view.bounds) >= 28 && CGRectGetHeight(view.bounds) <= 100) {
-        CGRect inWindow = [view convertRect:view.bounds toView:nil];
-        CGRect onScreen = [hostWindow convertRect:inWindow toWindow:nil];
-        CGRect inOverlayWindow = [self.window convertRect:onScreen fromWindow:nil];
-        CGRect rect = [self convertRect:inOverlayWindow fromView:self.window];
-        if (CGRectIntersectsRect(rect, self.bounds)) {
-            CGFloat left = CGRectGetMinX(rect), right = CGRectGetMaxX(rect);
+    BOOL isCell = [view isKindOfClass:UITableViewCell.class] ||
+                  [view isKindOfClass:UICollectionViewCell.class];
+    BOOL isControl = [view isKindOfClass:UIControl.class] ||
+                     [view isKindOfClass:UILabel.class] ||
+                     [view isKindOfClass:UIImageView.class] ||
+                     [view isKindOfClass:UITextField.class] ||
+                     [view isKindOfClass:UITextView.class];
+    UIColor *background = view.backgroundColor;
+    BOOL hasVisibleBackground = background && CGColorGetAlpha(background.CGColor) > 0.10;
+    BOOL hasSurface = isBar || isCell || isControl || hasVisibleBackground || view.layer.contents != nil;
+
+    // Include ordinary app panels, buttons, cards, cells and image-backed objects,
+    // not just the four standard UIKit bars.
+    CGFloat minWidth = isBar ? self.bounds.size.width * 0.30 : 34.0;
+    BOOL suitableSize = view.bounds.size.width >= minWidth &&
+                        view.bounds.size.height >= 14 &&
+                        view.bounds.size.height <= 220;
+    if (hasSurface && suitableSize) {
+        // Convert directly between the two windows in the same scene. The previous
+        // screen-coordinate round trip could offset the snow caps or move them offscreen.
+        CGRect inHostWindow = [view convertRect:view.bounds toView:hostWindow];
+        CGRect rect = [hostWindow convertRect:inHostWindow toWindow:self.window];
+        rect = CGRectIntersection(rect, self.bounds);
+        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= minWidth) {
+            CGFloat left = CGRectGetMinX(rect);
+            CGFloat right = CGRectGetMaxX(rect);
             CGFloat y = CGRectGetMinY(rect) + 0.5;
             CGFloat mid = (left + right) * 0.5;
+            CGFloat localThickness = MIN(thickness, MAX(1.5, CGRectGetHeight(rect) * 0.12));
             [path moveToPoint:CGPointMake(left, y)];
-            [path addLineToPoint:CGPointMake(left, y + thickness)];
-            [path addQuadCurveToPoint:CGPointMake(mid, y + thickness * 0.72) controlPoint:CGPointMake(left + (right-left)*0.22, y + thickness * 0.2)];
-            [path addQuadCurveToPoint:CGPointMake(right, y + thickness) controlPoint:CGPointMake(right - (right-left)*0.18, y + thickness * 0.15)];
+            [path addLineToPoint:CGPointMake(left, y + localThickness)];
+            [path addQuadCurveToPoint:CGPointMake(mid, y + localThickness * 0.72)
+                         controlPoint:CGPointMake(left + (right-left)*0.22, y + localThickness * 0.2)];
+            [path addQuadCurveToPoint:CGPointMake(right, y + localThickness)
+                         controlPoint:CGPointMake(right - (right-left)*0.18, y + localThickness * 0.15)];
             [path addLineToPoint:CGPointMake(right, y)];
             [path closePath];
         }
     }
-    for (UIView *child in view.subviews) [self appendSnowCapsInView:child hostWindow:hostWindow path:path thickness:thickness];
+    for (UIView *child in view.subviews) {
+        [self appendSnowCapsInView:child hostWindow:hostWindow path:path thickness:thickness];
+    }
 }
 
 - (void)showSnowman {
