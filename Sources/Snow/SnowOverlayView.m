@@ -72,8 +72,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         // A separate, static layer keeps the thin snow caps independent from
         // the animated flakes. Its path is rebuilt only a few times per second.
         _accumulationLayer = [CAShapeLayer layer];
-        _accumulationLayer.fillColor = [UIColor colorWithWhite:1.0 alpha:0.58].CGColor;
-        _accumulationLayer.strokeColor = UIColor.clearColor.CGColor;
+        _accumulationLayer.fillColor = UIColor.clearColor.CGColor;
+        _accumulationLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.72].CGColor;
+        _accumulationLayer.lineWidth = 1.0;
+        _accumulationLayer.lineCap = kCALineCapRound;
         _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
         _accumulationLayer.shadowOpacity = 0.16;
         _accumulationLayer.shadowRadius = 1.1;
