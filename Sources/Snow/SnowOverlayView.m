@@ -72,14 +72,17 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         // A separate, static layer keeps the thin snow caps independent from
         // the animated flakes. Its path is rebuilt only a few times per second.
         _accumulationLayer = [CAShapeLayer layer];
-        _accumulationLayer.fillColor = UIColor.clearColor.CGColor;
-        _accumulationLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.72].CGColor;
-        _accumulationLayer.lineWidth = 1.0;
-        _accumulationLayer.lineCap = kCALineCapRound;
+        _accumulationLayer.fillColor = [UIColor colorWithWhite:0.98 alpha:0.94].CGColor;
+        _accumulationLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.58].CGColor;
+        _accumulationLayer.lineWidth = 0.7;
+        _accumulationLayer.lineJoin = kCALineJoinRound;
         _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
-        _accumulationLayer.shadowOpacity = 0.16;
-        _accumulationLayer.shadowRadius = 1.1;
-        _accumulationLayer.shadowOffset = CGSizeZero;
+        _accumulationLayer.shadowOpacity = 0.24;
+        _accumulationLayer.shadowRadius = 2.0;
+        _accumulationLayer.shadowOffset = CGSizeMake(0, 0.6);
+        // Core Animation keeps this mostly-static snow cap cached between scans.
+        _accumulationLayer.shouldRasterize = YES;
+        _accumulationLayer.rasterizationScale = UIScreen.mainScreen.scale;
         [self.layer addSublayer:_accumulationLayer];
 
         [self buildSnowman];
@@ -325,11 +328,30 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             CGFloat y = rect.origin.y;
             CGFloat width = clipped.size.width;
             CGFloat inset = MIN(5.0, width * 0.025);
+            CGFloat left = x + inset;
+            CGFloat right = x + width - inset;
+            CGFloat span = right - left;
 
-            // A one-point snow trace only on the panel's upper edge.
-            [path moveToPoint:CGPointMake(x + inset, y + 0.35)];
-            [path addQuadCurveToPoint:CGPointMake(x + width - inset, y + 0.35)
-                         controlPoint:CGPointMake(x + width * 0.5, y - 0.25)];
+            // Build a small, irregular, filled snow cap. The shape is stable
+            // for this panel, so it does not shimmer between accumulation scans.
+            NSUInteger bumps = (NSUInteger)MAX(4, MIN(12, floor(span / 24.0)));
+            CGFloat seed = (CGFloat)((uintptr_t)(__bridge void *)view % 997) * 0.013;
+            [path moveToPoint:CGPointMake(left, y + 4.0)];
+            [path addLineToPoint:CGPointMake(left, y + 2.1)];
+            for (NSUInteger i = 0; i < bumps; i++) {
+                CGFloat t0 = (CGFloat)i / (CGFloat)bumps;
+                CGFloat t1 = (CGFloat)(i + 1) / (CGFloat)bumps;
+                CGFloat x0 = left + span * t0;
+                CGFloat x1 = left + span * t1;
+                CGFloat mid = (x0 + x1) * 0.5;
+                CGFloat mound = 1.0 + 1.7 * (0.5 + 0.5 * sin(seed + i * 1.71));
+                [path addQuadCurveToPoint:CGPointMake(x1, y + 2.2)
+                             controlPoint:CGPointMake(mid, y - mound)];
+            }
+            [path addLineToPoint:CGPointMake(right, y + 5.0)];
+            [path addQuadCurveToPoint:CGPointMake(left, y + 4.0)
+                         controlPoint:CGPointMake((left + right) * 0.5, y + 7.0)];
+            [path closePath];
             (*count)++;
         }
     }
@@ -420,11 +442,11 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
 
-    // Scan the underlying app's visible surfaces at ~2 Hz, not on every
-    // display frame. The particle animation remains independent.
+    // Refresh the static accumulation layer occasionally, independently of
+    // the 60 FPS particle path. The snow caps remain cached between scans.
     if (now >= self.nextAccumulationScan) {
         [self refreshAccumulation];
-        self.nextAccumulationScan = now + 0.45;
+        self.nextAccumulationScan = now + 1.25;
     }
 
     if (![SnowSettings isSnowmanEnabled]) {
