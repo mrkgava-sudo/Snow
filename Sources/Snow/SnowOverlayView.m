@@ -1,4 +1,5 @@
 #import "SnowOverlayView.h"
+#import "SnowSettings.h"
 #import <QuartzCore/QuartzCore.h>
 #import <CoreMotion/CoreMotion.h>
 #import <math.h>
@@ -23,6 +24,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) CMMotionManager *motion;
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
+@property(nonatomic,strong) CAShapeLayer *accumulationLayer;
 @property(nonatomic,strong) UIView *snowman;
 @property(nonatomic,strong) NSDate *lastFrame;
 @property(nonatomic) CGFloat wind;
@@ -31,6 +33,9 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CGFloat gravityY;
 @property(nonatomic) CFTimeInterval nextSnowmanTime;
 @property(nonatomic) BOOL snowmanVisible;
+@property(nonatomic) CFTimeInterval previousFrameTimestamp;
+@property(nonatomic) CFTimeInterval nextAccumulationScan;
+@property(nonatomic) CGFloat accumulationAmount;
 @end
 
 @implementation SnowOverlayView
@@ -47,6 +52,12 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         _snowLayer.fillColor = UIColor.whiteColor.CGColor;
         _snowLayer.strokeColor = UIColor.clearColor.CGColor;
         [self.layer addSublayer:_snowLayer];
+        _accumulationLayer = [CAShapeLayer layer];
+        _accumulationLayer.fillColor = [UIColor colorWithWhite:1 alpha:0.88].CGColor;
+        _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
+        _accumulationLayer.shadowOpacity = 0.22;
+        _accumulationLayer.shadowRadius = 2.0;
+        [self.layer addSublayer:_accumulationLayer];
         [self buildSnowman];
         [self createParticles:105];
     }
@@ -129,7 +140,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 - (void)start {
     if (self.displayLink) return;
     self.lastFrame = [NSDate date];
+    self.previousFrameTimestamp = 0;
+    self.accumulationAmount = 0;
     self.nextSnowmanTime = CACurrentMediaTime() + 2.0;
+    self.nextAccumulationScan = CACurrentMediaTime();
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)];
     if (@available(iOS 15.0, *)) self.displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -156,21 +170,23 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.snowLayer.frame = self.bounds;
+    self.accumulationLayer.frame = self.bounds;
     self.snowman.frame = CGRectMake(MAX(4, self.bounds.size.width - 54), self.bounds.size.height - 66, 48, 65);
 }
 
 - (void)step:(CADisplayLink *)link {
     CFTimeInterval now = link.timestamp;
-    CGFloat dt = self.lastFrame ? SnowClamp(now - self.lastFrame.timeIntervalSince1970, 0.001, 0.04) : 1.0/60.0;
-    // NSDate and CACurrentMediaTime use different clocks; use the display-link delta after the first frame.
-    static CFTimeInterval previous = 0;
-    dt = previous > 0 ? SnowClamp(now - previous, 0.001, 0.04) : 1.0/60.0;
-    previous = now;
-    self.lastFrame = [NSDate date];
+    CGFloat dt = self.previousFrameTimestamp > 0 ? SnowClamp(now - self.previousFrameTimestamp, 0.001, 0.04) : 1.0/60.0;
+    self.previousFrameTimestamp = now;
 
     if (arc4random_uniform(500) == 0) self.targetWind = -24 + arc4random_uniform(4800) / 100.0;
-    CGFloat windTarget = self.targetWind + self.gravityX * 34;
+    CGFloat windScale = [SnowSettings windStrength];
+    CGFloat windTarget = (self.targetWind + self.gravityX * 34) * windScale;
     self.wind += (windTarget - self.wind) * MIN(1, dt * 0.75);
+
+    NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
+    while (self.particles.count < desiredCount) [self createParticles:1];
+    while (self.particles.count > desiredCount) [self.particles removeLastObject];
 
     UIBezierPath *path = [UIBezierPath bezierPath];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
@@ -195,7 +211,61 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
 
-    if (!self.snowmanVisible && now >= self.nextSnowmanTime) [self showSnowman];
+    if ([SnowSettings isAccumulationEnabled]) {
+        self.accumulationAmount = MIN(1.0, self.accumulationAmount + dt * 0.025);
+        if (now >= self.nextAccumulationScan) {
+            [self refreshAccumulation];
+            self.nextAccumulationScan = now + 1.25;
+        }
+    } else {
+        self.accumulationLayer.path = nil;
+    }
+
+    if (![SnowSettings isSnowmanEnabled]) {
+        self.snowman.alpha = 0;
+        self.snowmanVisible = NO;
+    } else if (!self.snowmanVisible && now >= self.nextSnowmanTime) {
+        [self showSnowman];
+    }
+}
+
+- (void)refreshAccumulation {
+    if (!self.window || !self.window.windowScene) return;
+    UIBezierPath *snowCaps = [UIBezierPath bezierPath];
+    CGFloat thickness = 1.2 + self.accumulationAmount * 2.8;
+    for (UIWindow *hostWindow in self.window.windowScene.windows) {
+        if (hostWindow == self.window || hostWindow.hidden || !hostWindow.rootViewController.view) continue;
+        [self appendSnowCapsInView:hostWindow.rootViewController.view hostWindow:hostWindow path:snowCaps thickness:thickness];
+    }
+    self.accumulationLayer.path = snowCaps.CGPath;
+}
+
+- (void)appendSnowCapsInView:(UIView *)view hostWindow:(UIWindow *)hostWindow path:(UIBezierPath *)path thickness:(CGFloat)thickness {
+    if (view.hidden || view.alpha < 0.08) return;
+
+    BOOL isBar = [view isKindOfClass:UITabBar.class] ||
+                 [view isKindOfClass:UINavigationBar.class] ||
+                 [view isKindOfClass:UIToolbar.class] ||
+                 [view isKindOfClass:UISearchBar.class];
+    if (isBar && view.bounds.size.width >= self.bounds.size.width * 0.38 &&
+        CGRectGetHeight(view.bounds) >= 28 && CGRectGetHeight(view.bounds) <= 100) {
+        CGRect inWindow = [view convertRect:view.bounds toView:nil];
+        CGRect onScreen = [hostWindow convertRect:inWindow toWindow:nil];
+        CGRect inOverlayWindow = [self.window convertRect:onScreen fromWindow:nil];
+        CGRect rect = [self convertRect:inOverlayWindow fromView:self.window];
+        if (CGRectIntersectsRect(rect, self.bounds)) {
+            CGFloat left = CGRectGetMinX(rect), right = CGRectGetMaxX(rect);
+            CGFloat y = CGRectGetMinY(rect) + 0.5;
+            CGFloat mid = (left + right) * 0.5;
+            [path moveToPoint:CGPointMake(left, y)];
+            [path addLineToPoint:CGPointMake(left, y + thickness)];
+            [path addQuadCurveToPoint:CGPointMake(mid, y + thickness * 0.72) controlPoint:CGPointMake(left + (right-left)*0.22, y + thickness * 0.2)];
+            [path addQuadCurveToPoint:CGPointMake(right, y + thickness) controlPoint:CGPointMake(right - (right-left)*0.18, y + thickness * 0.15)];
+            [path addLineToPoint:CGPointMake(right, y)];
+            [path closePath];
+        }
+    }
+    for (UIView *child in view.subviews) [self appendSnowCapsInView:child hostWindow:hostWindow path:path thickness:thickness];
 }
 
 - (void)showSnowman {
