@@ -15,7 +15,6 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CGFloat phase;
 @property(nonatomic) CGFloat rotation;
 @property(nonatomic) CGFloat rotationSpeed;
-@property(nonatomic) CGFloat opacity;
 @end
 @implementation SnowParticle @end
 
@@ -26,7 +25,6 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
 @property(nonatomic,strong) CAShapeLayer *accumulationLayer;
 @property(nonatomic,strong) UIView *snowman;
-@property(nonatomic,strong) NSDate *lastFrame;
 @property(nonatomic) CGFloat wind;
 @property(nonatomic) CGFloat targetWind;
 @property(nonatomic) CGFloat gravityX;
@@ -134,12 +132,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     p.phase = arc4random_uniform(628) / 100.0;
     p.rotation = 0;
     p.rotationSpeed = -2 + (arc4random_uniform(100) / 100.0) * 4;
-    p.opacity = 0.35 + (arc4random_uniform(100) / 100.0) * 0.6;
 }
 
 - (void)start {
     if (self.displayLink) return;
-    self.lastFrame = [NSDate date];
     self.previousFrameTimestamp = 0;
     self.accumulationAmount = 0;
     self.nextSnowmanTime = CACurrentMediaTime() + 2.0;
@@ -282,13 +278,16 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         self.snowman.alpha = 1;
         self.snowman.transform = CGAffineTransformIdentity;
     } completion:^(BOOL finished) {
+        (void)finished;
         [UIView animateWithDuration:0.35 delay:1.9 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.snowman.transform = CGAffineTransformMakeTranslation(0, 5) ;
         } completion:^(BOOL done) {
+            (void)done;
             [UIView animateWithDuration:0.45 animations:^{
                 self.snowman.alpha = 0;
                 self.snowman.transform = CGAffineTransformMakeTranslation(0, 62);
             } completion:^(BOOL ended) {
+                (void)ended;
                 self.snowmanVisible = NO;
                 self.nextSnowmanTime = CACurrentMediaTime() + 5.0 + arc4random_uniform(700) / 100.0;
             }];
