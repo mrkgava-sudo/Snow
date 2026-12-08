@@ -26,6 +26,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
 
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
+@property(nonatomic,strong) CAShapeLayer *accumulationLayer;
+@property(nonatomic) CFTimeInterval nextAccumulationScan;
 
 @property(nonatomic,strong) UIView *snowman;
 @property(nonatomic,strong) NSMutableArray<UIView *> *snowmanParts;
@@ -66,6 +68,18 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         _snowLayer.shadowRadius = 2.6;
         _snowLayer.shadowOffset = CGSizeZero;
         [self.layer addSublayer:_snowLayer];
+
+        // A separate, static layer keeps the thin snow caps independent from
+        // the animated flakes. Its path is rebuilt only a few times per second.
+        _accumulationLayer = [CAShapeLayer layer];
+        _accumulationLayer.fillColor = [UIColor colorWithWhite:1.0 alpha:0.58].CGColor;
+        _accumulationLayer.strokeColor = UIColor.clearColor.CGColor;
+        _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
+        _accumulationLayer.shadowOpacity = 0.16;
+        _accumulationLayer.shadowRadius = 1.1;
+        _accumulationLayer.shadowOffset = CGSizeZero;
+        [self.layer addSublayer:_accumulationLayer];
+
         [self buildSnowman];
         [self createParticles:72];
     }
@@ -252,7 +266,100 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.snowLayer.frame = self.bounds;
+    self.accumulationLayer.frame = self.bounds;
     self.snowman.frame = CGRectMake(MAX(4, self.bounds.size.width - 54), self.bounds.size.height - 66, 48, 65);
+}
+
+- (void)appendSnowForView:(UIView *)view
+                      toPath:(UIBezierPath *)path
+                       count:(NSUInteger *)count
+                     visited:(NSUInteger *)visited {
+    if (!view || *visited >= 260 || *count >= 70) return;
+    (*visited)++;
+
+    if (view.hidden || view.alpha < 0.08 || view.window == self.window ||
+        !CGAffineTransformIsIdentity(view.transform)) return;
+
+    // Text is intentionally excluded: snow belongs on visible surfaces,
+    // not on glyphs or input controls.
+    if ([view isKindOfClass:UILabel.class] ||
+        [view isKindOfClass:UITextField.class] ||
+        [view isKindOfClass:UITextView.class]) {
+        return;
+    }
+
+    CGFloat backgroundAlpha = view.layer.backgroundColor
+        ? CGColorGetAlpha(view.layer.backgroundColor) : 0.0;
+    BOOL hasImage = [view isKindOfClass:UIImageView.class] &&
+                    ((UIImageView *)view).image != nil;
+    BOOL isEffect = [view isKindOfClass:UIVisualEffectView.class];
+    BOOL hasSurface = backgroundAlpha > 0.08 || hasImage || isEffect ||
+                      view.layer.contents != nil;
+
+    if (hasSurface && view.bounds.size.width >= 42.0 &&
+        view.bounds.size.height >= 12.0) {
+        CGRect inWindow = [view convertRect:view.bounds toView:self.window];
+        CGRect rect = [self.window convertRect:inWindow toView:self];
+        CGRect clipped = CGRectIntersection(rect, self.bounds);
+        BOOL nearlyFullScreen = rect.size.width > self.bounds.size.width * 0.94 &&
+                                rect.size.height > self.bounds.size.height * 0.92;
+
+        if (!CGRectIsNull(clipped) && !CGRectIsEmpty(clipped) &&
+            !nearlyFullScreen && rect.origin.y >= -1.0 &&
+            clipped.size.width >= 38.0) {
+            CGFloat x = clipped.origin.x;
+            CGFloat y = rect.origin.y;
+            CGFloat width = clipped.size.width;
+            CGFloat depth = SnowClamp(rect.size.height * 0.025, 1.1, 2.2);
+            CGFloat inset = MIN(3.0, width * 0.04);
+
+            // A shallow, slightly uneven cap: no particles, physics or
+            // per-frame layout work are needed for this surface.
+            [path moveToPoint:CGPointMake(x + inset, y + 0.25)];
+            [path addCurveToPoint:CGPointMake(x + width - inset, y + 0.25)
+                    controlPoint:CGPointMake(x + width * 0.52, y - depth * 0.42)];
+            [path addLineToPoint:CGPointMake(x + width - inset, y + depth * 0.72)];
+            [path addCurveToPoint:CGPointMake(x + inset, y + depth * 0.72)
+                    controlPoint:CGPointMake(x + width * 0.48, y + depth * 1.08)];
+            [path closePath];
+            (*count)++;
+        }
+    }
+
+    for (UIView *child in view.subviews) {
+        if (*visited >= 260 || *count >= 70) break;
+        [self appendSnowForView:child toPath:path count:count visited:visited];
+    }
+}
+
+- (void)refreshAccumulation {
+    if (![SnowSettings isAccumulationEnabled]) {
+        self.accumulationLayer.path = nil;
+        self.accumulationLayer.opacity = 0.0;
+        return;
+    }
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    NSUInteger count = 0;
+    NSUInteger visited = 0;
+    NSArray<UIWindow *> *windows = nil;
+
+    if (@available(iOS 13.0, *)) {
+        windows = self.window.windowScene.windows;
+    } else {
+        windows = UIApplication.sharedApplication.windows;
+    }
+
+    for (UIWindow *window in windows) {
+        if (window == self.window || window.hidden || window.alpha < 0.05 ||
+            window.windowLevel > UIWindowLevelNormal) continue;
+        UIView *root = window.rootViewController.view;
+        if (root) [self appendSnowForView:root toPath:path count:&count visited:&visited];
+        if (count >= 70 || visited >= 260) break;
+    }
+
+    self.accumulationLayer.path = path.CGPath;
+    self.accumulationLayer.opacity = 1.0;
 }
 
 - (void)shakeSnow {
@@ -304,6 +411,13 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
+
+    // Scan the underlying app's visible surfaces at ~2 Hz, not on every
+    // display frame. The particle animation remains independent.
+    if (now >= self.nextAccumulationScan) {
+        [self refreshAccumulation];
+        self.nextAccumulationScan = now + 0.45;
+    }
 
     if (![SnowSettings isSnowmanEnabled]) {
         self.snowman.alpha = 0;
