@@ -10,6 +10,8 @@ A jailbreak-free, per-app winter overlay for iOS. Snow is built as an injectable
 - Procedural snow particles with varied size, drift, rotation, wind, and inertial response.
 - Motion-aware gravity using Core Motion when available.
 - Small animated snowman that peeks from the lower-right corner, pauses, and retreats.
+- Gradually thickening snow caps on standard navigation, tab, toolbar, and search bars.
+- Touch-through overlay window so normal app controls remain interactive.
 - Runtime-safe lifecycle: scene/window discovery, duplicate prevention, and display-link cleanup.
 - GitHub Actions build for an arm64 iOS dynamic library.
 
@@ -25,9 +27,22 @@ Inject the built `Snow.dylib` into a compatible app bundle during a signing work
 
 - `Sources/Snow/SnowEntry.m` — library entry point and host-app lifecycle.
 - `Sources/Snow/SnowOverlayView.m` — transparent overlay, particle simulation, motion, and snowman animation.
-- `Sources/Snow/SnowOverlayView.h` — internal interface.
+- `Sources/Snow/SnowOverlayView.h` — overlay interface.
+- `Sources/Snow/SnowSettings.h/.m` — runtime settings API backed by `NSUserDefaults`.
 - `.github/workflows/build.yml` — reproducible device build.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## Runtime settings API
+
+Import `SnowSettings.h` from code in the host app or an authorized companion component:
+
+- `[SnowSettings setIntensity:1.35]` — snow density, clamped to 0.25–2.0.
+- `[SnowSettings setWindStrength:0.8]` — wind and tilt response, clamped to 0.0–2.0.
+- `[SnowSettings setSnowmanEnabled:NO]` — hide the snowman.
+- `[SnowSettings setAccumulationEnabled:NO]` — disable snow caps on bars.
+
+Defaults are persisted through the host app's standard user defaults. No preferences screen is included yet.
