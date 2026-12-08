@@ -37,6 +37,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CFTimeInterval previousFrameTimestamp;
 @property(nonatomic) BOOL rainMode;
 @property(nonatomic) CFTimeInterval lastShakeTime;
+@property(nonatomic) CFTimeInterval transitionUntil;
 @end
 
 @implementation SnowOverlayView
@@ -213,7 +214,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     CGFloat windTarget = (self.targetWind + self.gravityX * 78) * windScale;
     self.wind += (windTarget - self.wind) * MIN(1, dt * 1.45);
 
-    NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
+    NSUInteger baseCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
+    NSUInteger desiredCount = now < self.transitionUntil ? baseCount * 2 : baseCount;
     while (self.particles.count < desiredCount) [self createParticles:1];
     while (self.particles.count > desiredCount) [self.particles removeLastObject];
 
@@ -263,6 +265,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
 - (void)togglePrecipitation {
     self.rainMode = !self.rainMode;
+    self.transitionUntil = CACurrentMediaTime() + 6.0;
     // Old particles keep falling in their original form; new particles use the new mode.
     NSUInteger extra = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
     [self createParticles:extra];
