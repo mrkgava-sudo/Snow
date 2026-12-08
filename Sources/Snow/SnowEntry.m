@@ -29,7 +29,6 @@
 
 @interface SnowOverlayManager : NSObject
 @property(nonatomic,strong) NSMutableArray<SnowPassthroughWindow *> *windows;
-@property(nonatomic) BOOL scheduled;
 + (instancetype)shared;
 - (void)refresh;
 @end
@@ -86,6 +85,14 @@
 }
 @end
 
+static void SnowRefreshWithRetry(NSInteger remaining) {
+    if (remaining <= 0) return;
+    [[SnowOverlayManager shared] refresh];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SnowRefreshWithRetry(remaining - 1);
+    });
+}
+
 static void SnowInstall(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] addObserver:[SnowOverlayManager shared] selector:@selector(refresh) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -94,15 +101,9 @@ static void SnowInstall(void) {
         }
         [[SnowOverlayManager shared] refresh];
         // Some apps create their first UIWindow after the injected library loads.
-        __block NSInteger attempts = 0;
-        __weak SnowOverlayManager *manager = [SnowOverlayManager shared];
-        __block dispatch_block_t retry;
-        retry = ^{
-            if (attempts++ >= 12) return;
-            [manager refresh];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), retry);
-        };
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), retry);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SnowRefreshWithRetry(12);
+        });
     });
 }
 
