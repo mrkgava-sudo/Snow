@@ -178,6 +178,16 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             if (!data || error) return;
             weakSelf.gravityX = SnowClamp(data.gravity.x, -1, 1);
             weakSelf.gravityY = SnowClamp(-data.gravity.y, -1, 1);
+            CMAcceleration a = data.userAcceleration;
+            CGFloat shake = sqrt(a.x*a.x + a.y*a.y + a.z*a.z);
+            CFTimeInterval now = CACurrentMediaTime();
+            if (shake > 1.65 && weakSelf.shakeArmed && now - weakSelf.lastShakeTime > 1.15) {
+                weakSelf.shakeArmed = NO;
+                weakSelf.lastShakeTime = now;
+                [weakSelf toggleWeather];
+            } else if (shake < 0.55) {
+                weakSelf.shakeArmed = YES;
+            }
             double acceleration = sqrt(data.userAcceleration.x * data.userAcceleration.x +
                                        data.userAcceleration.y * data.userAcceleration.y +
                                        data.userAcceleration.z * data.userAcceleration.z);
@@ -203,54 +213,81 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     self.snowman.frame = CGRectMake(MAX(4, self.bounds.size.width - 54), self.bounds.size.height - 66, 48, 65);
 }
 
+- (void)toggleWeather {
+    self.raining = !self.raining;
+    CGFloat height = self.bounds.size.height;
+    if (self.raining) {
+        for (SnowParticle *p in self.particles) {
+            p.speed = 250.0 + arc4random_uniform(100);
+            p.velocityX += self.wind * 0.35;
+        }
+    } else {
+        [self.particles removeAllObjects];
+        [self createParticles:(NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220)];
+    }
+    (void)height;
+}
+
 - (void)step:(CADisplayLink *)link {
     CFTimeInterval now = link.timestamp;
     CGFloat dt = self.previousFrameTimestamp > 0 ? SnowClamp(now - self.previousFrameTimestamp, 0.001, 0.04) : 1.0/60.0;
     self.previousFrameTimestamp = now;
-
     if (arc4random_uniform(500) == 0) self.targetWind = -24 + arc4random_uniform(4800) / 100.0;
     CGFloat windScale = [SnowSettings windStrength];
-    // Stronger tilt response: flakes react noticeably even to small phone movements.
     CGFloat windTarget = (self.targetWind + self.gravityX * 78) * windScale;
     self.wind += (windTarget - self.wind) * MIN(1, dt * 1.45);
 
-    NSUInteger baseCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
-    NSUInteger desiredCount = now < self.transitionUntil ? baseCount * 2 : baseCount;
-    while (self.particles.count < desiredCount) [self createParticles:1];
-    while (self.particles.count > desiredCount) [self.particles removeLastObject];
-
+    NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
     UIBezierPath *path = [UIBezierPath bezierPath];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
-    for (SnowParticle *p in self.particles) {
+    for (SnowParticle *p in [self.particles copy]) {
         p.phase += dt * (0.7 + p.speed / 80.0);
         p.rotation += p.rotationSpeed * dt;
         CGFloat sway = sin(p.phase) * (5 + p.radius * 2);
-        // Velocity eases toward wind + device tilt, giving the flakes visible inertia.
         CGFloat desiredVx = self.wind + p.drift + self.gravityX * 48 + sway;
         p.velocityX += (desiredVx - p.velocityX) * MIN(1, dt * 3.2);
         p.position = CGPointMake(p.position.x + p.velocityX * dt,
-                                 p.position.y + (p.speed + self.gravityY * 27) * dt);
-        if (p.position.y > height + 8 || p.position.x < -12 || p.position.x > width + 12) {
-            [self resetParticle:p randomY:NO];
+                                 p.position.y + (self.raining ? p.speed : p.speed + self.gravityY * 27) * dt);
+        if (p.position.y > height + 12 || p.position.x < -18 || p.position.x > width + 18) {
+            if (self.raining) [self.particles removeObject:p];
+            else [self resetParticle:p randomY:NO];
             continue;
         }
         CGFloat r = p.radius;
-        CGPoint center = p.position;
-        if (p.isRain) {
-            CGFloat length = 5.0 + r * 3.2;
-            [path moveToPoint:CGPointMake(center.x, center.y - length * 0.5)];
-            [path addLineToPoint:CGPointMake(center.x - 1.8, center.y + length * 0.5)];
-        } else {
-            for (NSInteger arm = 0; arm < 3; arm++) {
-                CGFloat angle = p.rotation + arm * (CGFloat)M_PI / 3.0;
-                CGFloat dx = cos(angle) * r;
-                CGFloat dy = sin(angle) * r;
-                [path moveToPoint:CGPointMake(center.x - dx, center.y - dy)];
-                [path addLineToPoint:CGPointMake(center.x + dx, center.y + dy)];
-            }
-            [path moveToPoint:CGPointMake(center.x - r * 0.28, center.y)];
-            [path addLineToPoint:CGPointMake(center.x + r * 0.28, center.y)];
+        for (NSInteger arm = 0; arm < 3; arm++) {
+            CGFloat angle = p.rotation + arm * (CGFloat)M_PI / 3.0;
+            CGFloat dx = cos(angle) * r, dy = sin(angle) * r;
+            [path moveToPoint:CGPointMake(p.position.x - dx, p.position.y - dy)];
+            [path addLineToPoint:CGPointMake(p.position.x + dx, p.position.y + dy)];
         }
+        [path moveToPoint:CGPointMake(p.position.x - r * 0.28, p.position.y)];
+        [path addLineToPoint:CGPointMake(p.position.x + r * 0.28, p.position.y)];
+    }
+    if (!self.raining) {
+        while (self.particles.count < desiredCount) [self createParticles:1];
+        while (self.particles.count > desiredCount) [self.particles removeLastObject];
+    }
+
+    if (self.raining && self.rainParticles.count < 78) {
+        NSUInteger add = MIN(4, 78 - self.rainParticles.count);
+        for (NSUInteger i = 0; i < add; i++) {
+            SnowParticle *drop = [SnowParticle new];
+            drop.position = CGPointMake(arc4random_uniform((uint32_t)MAX(1, (NSInteger)width)), -8 - arc4random_uniform(80));
+            drop.radius = 3.0 + arc4random_uniform(35) / 10.0;
+            drop.speed = 360.0 + arc4random_uniform(260);
+            drop.velocityX = self.wind * 0.18 - 24.0;
+            [self.rainParticles addObject:drop];
+        }
+    }
+    for (SnowParticle *drop in [self.rainParticles copy]) {
+        drop.position = CGPointMake(drop.position.x + (self.wind * 0.16 - 24.0) * dt,
+                                     drop.position.y + drop.speed * dt);
+        if (drop.position.y > height + 20) {
+            [self.rainParticles removeObject:drop];
+            continue;
+        }
+        [path moveToPoint:drop.position];
+        [path addLineToPoint:CGPointMake(drop.position.x - 1.8, drop.position.y + drop.radius * 2.8)];
     }
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
@@ -261,14 +298,6 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     } else if (!self.snowmanVisible && now >= self.nextSnowmanTime) {
         [self showSnowman];
     }
-}
-
-- (void)togglePrecipitation {
-    self.rainMode = !self.rainMode;
-    self.transitionUntil = CACurrentMediaTime() + 6.0;
-    // Old particles keep falling in their original form; new particles use the new mode.
-    NSUInteger extra = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
-    [self createParticles:extra];
 }
 
 - (void)showSnowman {
