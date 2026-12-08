@@ -25,7 +25,6 @@
     [super viewDidDisappear:animated];
     [(SnowOverlayView *)self.view stop];
 }
-- (BOOL)prefersStatusBarHidden { return YES; }
 @end
 
 @interface SnowOverlayManager : NSObject
@@ -97,7 +96,8 @@ static void SnowInstall(void) {
         // Some apps create their first UIWindow after the injected library loads.
         __block NSInteger attempts = 0;
         __weak SnowOverlayManager *manager = [SnowOverlayManager shared];
-        dispatch_block_t retry = ^{
+        __block dispatch_block_t retry;
+        retry = ^{
             if (attempts++ >= 12) return;
             [manager refresh];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), retry);
