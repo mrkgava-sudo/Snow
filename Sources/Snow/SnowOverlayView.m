@@ -47,14 +47,23 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         self.opaque = NO;
         _particles = [NSMutableArray array];
         _snowLayer = [CAShapeLayer layer];
-        _snowLayer.fillColor = UIColor.whiteColor.CGColor;
-        _snowLayer.strokeColor = UIColor.clearColor.CGColor;
+        // Draw the flakes as soft, fine lines rather than invisible zero-width paths.
+        _snowLayer.fillColor = UIColor.clearColor.CGColor;
+        _snowLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.94].CGColor;
+        _snowLayer.lineWidth = 1.15;
+        _snowLayer.lineCap = kCALineCapRound;
+        _snowLayer.lineJoin = kCALineJoinRound;
+        _snowLayer.shadowColor = UIColor.whiteColor.CGColor;
+        _snowLayer.shadowOpacity = 0.48;
+        _snowLayer.shadowRadius = 2.6;
+        _snowLayer.shadowOffset = CGSizeZero;
         [self.layer addSublayer:_snowLayer];
         _accumulationLayer = [CAShapeLayer layer];
         _accumulationLayer.fillColor = [UIColor colorWithWhite:1 alpha:0.88].CGColor;
         _accumulationLayer.shadowColor = UIColor.whiteColor.CGColor;
-        _accumulationLayer.shadowOpacity = 0.22;
-        _accumulationLayer.shadowRadius = 2.0;
+        _accumulationLayer.shadowOpacity = 0.34;
+        _accumulationLayer.shadowRadius = 3.2;
+        _accumulationLayer.shadowOffset = CGSizeZero;
         [self.layer addSublayer:_accumulationLayer];
         [self buildSnowman];
         [self createParticles:105];
