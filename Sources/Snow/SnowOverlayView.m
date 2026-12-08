@@ -217,6 +217,12 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             p.velocityX += self.wind * 0.35;
         }
     } else {
+        // On the second shake, send every remaining raindrop rapidly off-screen.
+        // Rain spawning stops because raining is now false; only clean snowfall remains.
+        for (SnowParticle *drop in self.rainParticles) {
+            drop.speed = MAX(drop.speed, 900.0) + 250.0 + arc4random_uniform(350);
+            drop.velocityX = self.wind * 0.12 - 12.0;
+        }
         [self.particles removeAllObjects];
         [self createParticles:(NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220)];
     }
