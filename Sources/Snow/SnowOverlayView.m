@@ -15,13 +15,16 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CGFloat phase;
 @property(nonatomic) CGFloat rotation;
 @property(nonatomic) CGFloat rotationSpeed;
+@property(nonatomic) CGFloat life;
 @end
 @implementation SnowParticle @end
 
-@interface SnowOverlayView ()
+@interface SnowOverlayView () <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) CADisplayLink *displayLink;
 @property(nonatomic,strong) CMMotionManager *motion;
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
+@property(nonatomic,strong) NSMutableArray<SnowParticle *> *swipeParticles;
+@property(nonatomic,strong) NSMutableArray<UIPanGestureRecognizer *> *panRecognizers;
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
 @property(nonatomic,strong) CAShapeLayer *accumulationLayer;
 @property(nonatomic,strong) UIView *snowman;
@@ -46,6 +49,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         self.userInteractionEnabled = NO;
         self.opaque = NO;
         _particles = [NSMutableArray array];
+        _swipeParticles = [NSMutableArray array];
+        _panRecognizers = [NSMutableArray array];
         _snowLayer = [CAShapeLayer layer];
         // Draw the flakes as soft, fine lines rather than invisible zero-width paths.
         _snowLayer.fillColor = UIColor.clearColor.CGColor;
@@ -161,6 +166,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     p.phase = arc4random_uniform(628) / 100.0;
     p.rotation = 0;
     p.rotationSpeed = -2 + (arc4random_uniform(100) / 100.0) * 4;
+    p.life = 1.0;
 }
 
 - (void)start {
@@ -241,6 +247,26 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         [path moveToPoint:CGPointMake(center.x - r * 0.28, center.y)];
         [path addLineToPoint:CGPointMake(center.x + r * 0.28, center.y)];
     }
+    for (SnowParticle *p in [self.swipeParticles copy]) {
+        p.phase += dt * 2.8;
+        p.rotation += p.rotationSpeed * dt;
+        p.velocityX *= pow(0.985, dt * 60.0);
+        p.position = CGPointMake(p.position.x + p.velocityX * dt,
+                                 p.position.y + p.speed * dt);
+        p.life -= dt * 0.72;
+        CGFloat r = p.radius * MAX(0, p.life);
+        if (p.life <= 0 || p.position.y > height + 10) {
+            [self.swipeParticles removeObject:p];
+            continue;
+        }
+        for (NSInteger arm = 0; arm < 3; arm++) {
+            CGFloat angle = p.rotation + arm * (CGFloat)M_PI / 3.0;
+            CGFloat dx = cos(angle) * r;
+            CGFloat dy = sin(angle) * r;
+            [path moveToPoint:CGPointMake(p.position.x - dx, p.position.y - dy)];
+            [path addLineToPoint:CGPointMake(p.position.x + dx, p.position.y + dy)];
+        }
+    }
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
 
@@ -268,7 +294,22 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     CGFloat thickness = 2.0 + self.accumulationAmount * 4.8;
     for (UIWindow *hostWindow in self.window.windowScene.windows) {
         if (hostWindow == self.window || hostWindow.hidden || !hostWindow.rootViewController.view) continue;
-        [self appendSnowCapsInView:hostWindow.rootViewController.view hostWindow:hostWindow path:snowCaps thickness:thickness];
+        UIView *root = hostWindow.rootViewController.view;
+        BOOL hasPan = NO;
+        for (UIPanGestureRecognizer *recognizer in self.panRecognizers) {
+            if (recognizer.view == root) { hasPan = YES; break; }
+        }
+        if (!hasPan) {
+            UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleSnowPan:)];
+            pan.delegate = self;
+            pan.cancelsTouchesInView = NO;
+            pan.delaysTouchesBegan = NO;
+            pan.delaysTouchesEnded = NO;
+            pan.maximumNumberOfTouches = 1;
+            [root addGestureRecognizer:pan];
+            [self.panRecognizers addObject:pan];
+        }
+        [self appendSnowCapsInView:root hostWindow:hostWindow path:snowCaps thickness:thickness];
     }
     self.accumulationLayer.path = snowCaps.CGPath;
 }
@@ -282,70 +323,89 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
                  [view isKindOfClass:UISearchBar.class];
     BOOL isCell = [view isKindOfClass:UITableViewCell.class] ||
                   [view isKindOfClass:UICollectionViewCell.class];
-
     UIColor *background = view.backgroundColor;
-    BOOL hasVisibleBackground = background && CGColorGetAlpha(background.CGColor) > 0.14;
+    BOOL hasBackground = background && CGColorGetAlpha(background.CGColor) > 0.14;
     BOOL hasImage = [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image != nil;
-    CGFloat w = CGRectGetWidth(view.bounds);
-    CGFloat h = CGRectGetHeight(view.bounds);
-    CGFloat corner = view.layer.cornerRadius;
+    CGFloat w = CGRectGetWidth(view.bounds), h = CGRectGetHeight(view.bounds);
+    BOOL isRoot = view == hostWindow.rootViewController.view;
 
-    // Select the outer visual surface (card/panel/button/cell), not its labels,
-    // icons and nested controls. Once a surface is selected, do not visit children:
-    // this guarantees one continuous snow cap per object.
-    BOOL isSurface = isBar || isCell ||
-        ((hasVisibleBackground || hasImage || view.layer.contents != nil) &&
-         w >= 72.0 && h >= 34.0 && h <= 300.0 &&
-         (corner >= 4.0 || hasVisibleBackground || isCell || isBar));
-
-    // Do not mistake the full-screen controller/root view for a snow-covered card.
-    if (view == hostWindow.rootViewController.view) isSurface = isBar || isCell;
-
+    // Prefer the outer card/panel. Do not select labels, icons or small controls.
+    BOOL isSurface = !isRoot && (isBar || isCell ||
+        ((hasBackground || hasImage || view.layer.contents != nil) &&
+         w >= 100.0 && h >= 48.0 && h <= 320.0));
     if (isSurface) {
-        CGRect inHostWindow = [view convertRect:view.bounds toView:hostWindow];
-        CGRect rect = [hostWindow convertRect:inHostWindow toWindow:self.window];
-        rect = CGRectIntersection(rect, self.bounds);
-        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= 24.0) {
-            CGFloat left = CGRectGetMinX(rect);
-            CGFloat right = CGRectGetMaxX(rect);
-            CGFloat top = CGRectGetMinY(rect);
-            CGFloat width = right - left;
-            CGFloat radius = MIN(corner, MIN(width * 0.18, CGRectGetHeight(rect) * 0.45));
-            if (isBar) radius = MIN(12.0, CGRectGetHeight(rect) * 0.25);
-            CGFloat depth = MIN(thickness + 2.0, MAX(2.5, CGRectGetHeight(rect) * 0.10));
-            CGFloat inset = MIN(radius, width * 0.08);
-
-            // A single filled, softly uneven snowdrift that follows the object's
-            // complete top edge, with rounded ends rather than separate white strokes.
-            [path moveToPoint:CGPointMake(left, top + radius)];
-            [path addQuadCurveToPoint:CGPointMake(left + inset, top + 0.4)
-                         controlPoint:CGPointMake(left, top + 0.4)];
-            CGFloat segment = width / 4.0;
-            [path addCurveToPoint:CGPointMake(left + segment, top + 0.2)
-                    controlPoint1:CGPointMake(left + segment * 0.28, top - 1.8)
-                    controlPoint2:CGPointMake(left + segment * 0.72, top + 1.0)];
-            [path addCurveToPoint:CGPointMake(left + segment * 2.0, top + 0.3)
-                    controlPoint1:CGPointMake(left + segment * 1.28, top + 1.5)
-                    controlPoint2:CGPointMake(left + segment * 1.72, top - 1.4)];
-            [path addCurveToPoint:CGPointMake(left + segment * 3.0, top + 0.1)
-                    controlPoint1:CGPointMake(left + segment * 2.28, top - 1.2)
-                    controlPoint2:CGPointMake(left + segment * 2.72, top + 1.3)];
-            [path addCurveToPoint:CGPointMake(right - inset, top + 0.4)
-                    controlPoint1:CGPointMake(left + segment * 3.28, top + 1.2)
-                    controlPoint2:CGPointMake(right - inset * 0.35, top - 1.6)];
-            [path addQuadCurveToPoint:CGPointMake(right, top + radius)
-                         controlPoint:CGPointMake(right, top + 0.4)];
-            [path addLineToPoint:CGPointMake(right, top + radius + depth)];
-            [path addQuadCurveToPoint:CGPointMake(left, top + radius + depth)
-                         controlPoint:CGPointMake((left + right) * 0.5, top + radius + depth + 1.2)];
+        CGRect local = [view convertRect:view.bounds toView:hostWindow];
+        CGRect rect = CGRectIntersection([hostWindow convertRect:local toWindow:self.window], self.bounds);
+        if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= 40.0) {
+            CGFloat left = CGRectGetMinX(rect), right = CGRectGetMaxX(rect);
+            CGFloat top = CGRectGetMinY(rect), width = right - left;
+            // Keep the snow physically thin: 2–4 pt, independent of card corner radius.
+            CGFloat depth = MIN(4.0, 2.0 + self.accumulationAmount * 2.0);
+            CGFloat endRound = MIN(3.0, width * 0.025);
+            [path moveToPoint:CGPointMake(left, top + endRound)];
+            [path addQuadCurveToPoint:CGPointMake(left + endRound, top)
+                         controlPoint:CGPointMake(left, top)];
+            CGFloat seg = width / 4.0;
+            [path addCurveToPoint:CGPointMake(left + seg, top + 0.2)
+                    controlPoint1:CGPointMake(left + seg * 0.25, top - 0.6)
+                    controlPoint2:CGPointMake(left + seg * 0.75, top + 0.7)];
+            [path addCurveToPoint:CGPointMake(left + seg * 2.0, top)
+                    controlPoint1:CGPointMake(left + seg * 1.25, top - 0.5)
+                    controlPoint2:CGPointMake(left + seg * 1.75, top + 0.5)];
+            [path addCurveToPoint:CGPointMake(left + seg * 3.0, top + 0.2)
+                    controlPoint1:CGPointMake(left + seg * 2.25, top + 0.7)
+                    controlPoint2:CGPointMake(left + seg * 2.75, top - 0.6)];
+            [path addCurveToPoint:CGPointMake(right - endRound, top)
+                    controlPoint1:CGPointMake(left + seg * 3.25, top + 0.6)
+                    controlPoint2:CGPointMake(right - endRound * 0.4, top - 0.5)];
+            [path addQuadCurveToPoint:CGPointMake(right, top + endRound)
+                         controlPoint:CGPointMake(right, top)];
+            [path addLineToPoint:CGPointMake(right - endRound, top + depth)];
+            [path addQuadCurveToPoint:CGPointMake(left + endRound, top + depth)
+                         controlPoint:CGPointMake((left + right) * 0.5, top + depth + 0.5)];
+            [path addLineToPoint:CGPointMake(left, top + endRound)];
             [path closePath];
         }
         return;
     }
-
     for (UIView *child in view.subviews) {
         [self appendSnowCapsInView:child hostWindow:hostWindow path:path thickness:thickness];
     }
+}
+
+- (void)handleSnowPan:(UIPanGestureRecognizer *)pan {
+    if (pan.state != UIGestureRecognizerStateBegan) return;
+    CGPoint point = [pan locationInView:self];
+    CGPoint velocity = [pan velocityInView:self];
+    // Push nearby flakes away from the finger and create a short-lived powder burst.
+    for (SnowParticle *p in self.particles) {
+        CGFloat dx = p.position.x - point.x, dy = p.position.y - point.y;
+        CGFloat distance = hypot(dx, dy);
+        if (distance < 105.0) {
+            CGFloat strength = (1.0 - distance / 105.0);
+            p.velocityX += (velocity.x * 0.10 + (dx >= 0 ? 1 : -1) * 95.0) * strength;
+            p.speed = MIN(150.0, p.speed + fabs(velocity.y) * 0.035 * strength + 28.0 * strength);
+        }
+    }
+    for (NSInteger i = 0; i < 16; i++) {
+        SnowParticle *p = [SnowParticle new];
+        p.position = CGPointMake(point.x + (arc4random_uniform(61) - 30),
+                                 point.y + (arc4random_uniform(31) - 15));
+        p.radius = 1.0 + arc4random_uniform(16) / 10.0;
+        p.speed = 18.0 + arc4random_uniform(48);
+        p.velocityX = velocity.x * 0.10 + (arc4random_uniform(200) - 100);
+        p.phase = arc4random_uniform(628) / 100.0;
+        p.rotation = 0;
+        p.rotationSpeed = -3.0 + arc4random_uniform(600) / 100.0;
+        p.life = 1.0;
+        [self.swipeParticles addObject:p];
+    }
+    while (self.swipeParticles.count > 90) [self.swipeParticles removeObjectAtIndex:0];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)showSnowman {
