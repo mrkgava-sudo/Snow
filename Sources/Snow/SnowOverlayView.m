@@ -204,9 +204,16 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             continue;
         }
         CGFloat r = p.radius;
-        [path moveToPoint:CGPointMake(p.position.x - r, p.position.y)];
-        [path addQuadCurveToPoint:CGPointMake(p.position.x + r, p.position.y) controlPoint:CGPointMake(p.position.x, p.position.y - r * 0.35)];
-        [path addQuadCurveToPoint:CGPointMake(p.position.x - r, p.position.y) controlPoint:CGPointMake(p.position.x, p.position.y + r * 0.35)];
+        CGPoint center = p.position;
+        for (NSInteger arm = 0; arm < 3; arm++) {
+            CGFloat angle = p.rotation + arm * (CGFloat)M_PI / 3.0;
+            CGFloat dx = cos(angle) * r;
+            CGFloat dy = sin(angle) * r;
+            [path moveToPoint:CGPointMake(center.x - dx, center.y - dy)];
+            [path addLineToPoint:CGPointMake(center.x + dx, center.y + dy)];
+        }
+        [path moveToPoint:CGPointMake(center.x - r * 0.28, center.y)];
+        [path addLineToPoint:CGPointMake(center.x + r * 0.28, center.y)];
     }
     self.snowLayer.path = path.CGPath;
     self.snowLayer.opacity = 1;
