@@ -26,6 +26,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
 
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
+@property(nonatomic,strong) CAShapeLayer *rainLayer;
 
 @property(nonatomic,strong) UIView *snowman;
 @property(nonatomic,strong) NSMutableArray<UIView *> *snowmanParts;
@@ -41,6 +42,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) BOOL raining;
 @property(nonatomic) BOOL shakeArmed;
 @property(nonatomic) CFTimeInterval lastShakeTime;
+@property(nonatomic) CFTimeInterval calmSince;
 @end
 
 @implementation SnowOverlayView
@@ -67,6 +69,16 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         _snowLayer.shadowRadius = 2.6;
         _snowLayer.shadowOffset = CGSizeZero;
         [self.layer addSublayer:_snowLayer];
+        _rainLayer = [CAShapeLayer layer];
+        _rainLayer.fillColor = UIColor.clearColor.CGColor;
+        _rainLayer.strokeColor = [UIColor colorWithWhite:0.92 alpha:0.82].CGColor;
+        _rainLayer.lineWidth = 1.65;
+        _rainLayer.lineCap = kCALineCapRound;
+        _rainLayer.shadowColor = UIColor.whiteColor.CGColor;
+        _rainLayer.shadowOpacity = 0.2;
+        _rainLayer.shadowRadius = 1.2;
+        _rainLayer.shadowOffset = CGSizeZero;
+        [self.layer addSublayer:_rainLayer];
         [self buildSnowman];
         [self createParticles:105];
     }
@@ -199,12 +211,17 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             CMAcceleration a = data.userAcceleration;
             CGFloat shake = sqrt(a.x*a.x + a.y*a.y + a.z*a.z);
             CFTimeInterval now = CACurrentMediaTime();
-            if (shake > 1.15 && weakSelf.shakeArmed && now - weakSelf.lastShakeTime > 1.25) {
+            if (shake < 0.28) {
+                if (weakSelf.calmSince == 0) weakSelf.calmSince = now;
+                if (now - weakSelf.calmSince >= 0.45) weakSelf.shakeArmed = YES;
+            } else {
+                weakSelf.calmSince = 0;
+            }
+            if (shake > 0.78 && weakSelf.shakeArmed && now - weakSelf.lastShakeTime > 1.7) {
                 weakSelf.shakeArmed = NO;
+                weakSelf.calmSince = 0;
                 weakSelf.lastShakeTime = now;
                 [weakSelf toggleWeather];
-            } else if (shake < 0.35) {
-                weakSelf.shakeArmed = YES;
             }
         }];
     }
@@ -220,6 +237,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.snowLayer.frame = self.bounds;
+    self.rainLayer.frame = self.bounds;
     self.snowman.frame = CGRectMake(MAX(4, self.bounds.size.width - 54), self.bounds.size.height - 66, 48, 65);
 }
 
@@ -252,6 +270,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
     NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
     UIBezierPath *path = [UIBezierPath bezierPath];
+    UIBezierPath *rainPath = [UIBezierPath bezierPath];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
     for (SnowParticle *p in [self.particles copy]) {
         p.phase += dt * (0.7 + p.speed / 80.0);
@@ -266,6 +285,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             else [self resetParticle:p randomY:NO];
             continue;
         }
+        if (self.raining) continue;
         CGFloat r = p.radius;
         for (NSInteger arm = 0; arm < 3; arm++) {
             CGFloat angle = p.rotation + arm * (CGFloat)M_PI / 3.0;
@@ -299,11 +319,13 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             [self.rainParticles removeObject:drop];
             continue;
         }
-        [path moveToPoint:drop.position];
-        [path addLineToPoint:CGPointMake(drop.position.x - 1.8, drop.position.y + drop.radius * 2.8)];
+        [rainPath moveToPoint:drop.position];
+        [rainPath addLineToPoint:CGPointMake(drop.position.x - 1.8, drop.position.y + drop.radius * 2.8)];
     }
     self.snowLayer.path = path.CGPath;
-    self.snowLayer.opacity = 1;
+    self.snowLayer.opacity = self.raining ? 0 : 1;
+    self.rainLayer.path = rainPath.CGPath;
+    self.rainLayer.opacity = (self.raining || self.rainParticles.count > 0) ? 1 : 0;
 
     if (![SnowSettings isSnowmanEnabled]) {
         self.snowman.alpha = 0;
