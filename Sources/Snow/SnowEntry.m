@@ -4,8 +4,12 @@
 @interface SnowPassthroughWindow : UIWindow
 @end
 @implementation SnowPassthroughWindow
+// Make UIKit skip this entire window during hit-testing, then keep the fallback
+// hitTest override as an additional guard for unusual host-app window setups.
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return NO;
+}
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    // This window is decorative only. Returning nil lets the app below receive every touch.
     return nil;
 }
 @end
@@ -60,7 +64,7 @@
             window.opaque = NO;
             window.windowLevel = UIWindowLevelNormal + 1;
             window.rootViewController = [SnowOverlayController new];
-            window.userInteractionEnabled = YES;
+            window.userInteractionEnabled = NO;
             [self.windows addObject:window];
             window.hidden = NO;
         }
