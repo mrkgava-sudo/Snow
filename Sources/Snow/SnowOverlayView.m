@@ -28,6 +28,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
 
 @property(nonatomic,strong) UIView *snowman;
+@property(nonatomic,strong) NSMutableArray<UIView *> *snowmanParts;
+@property(nonatomic) BOOL weatherAnimating;
 @property(nonatomic) CGFloat wind;
 @property(nonatomic) CGFloat targetWind;
 @property(nonatomic) CGFloat gravityX;
@@ -79,67 +81,80 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     figure.layer.shadowOpacity = 0.18;
     figure.layer.shadowRadius = 3;
     figure.layer.shadowOffset = CGSizeMake(0, 1);
+    self.snowmanParts = [NSMutableArray array];
 
-    UIView *(^ball)(CGRect) = ^UIView *(CGRect rect) {
+    UIView *(^part)(CGRect, UIColor *, CGFloat) = ^UIView *(CGRect rect, UIColor *color, CGFloat radius) {
         UIView *v = [[UIView alloc] initWithFrame:rect];
-        v.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1];
-        v.layer.cornerRadius = rect.size.width / 2;
-        v.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
-        v.layer.borderWidth = 0.7;
+        v.backgroundColor = color;
+        v.layer.cornerRadius = radius;
         [figure addSubview:v];
+        [self.snowmanParts addObject:v];
         return v;
     };
-    ball(CGRectMake(4, 34, 39, 39));
-    ball(CGRectMake(9, 10, 29, 29));
+    UIColor *snow = [UIColor colorWithWhite:0.97 alpha:1];
+    UIView *bottom = part(CGRectMake(4, 34, 39, 39), snow, 19.5);
+    bottom.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
+    bottom.layer.borderWidth = 0.7;
+    UIView *head = part(CGRectMake(9, 10, 29, 29), snow, 14.5);
+    head.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
+    head.layer.borderWidth = 0.7;
 
-    UIView *hat = [[UIView alloc] initWithFrame:CGRectMake(8, 7, 31, 5)];
-    hat.backgroundColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.29 alpha:1];
-    hat.layer.cornerRadius = 2;
-    [figure addSubview:hat];
-    UIView *hatTop = [[UIView alloc] initWithFrame:CGRectMake(15, 0, 17, 10)];
-    hatTop.backgroundColor = hat.backgroundColor;
-    hatTop.layer.cornerRadius = 2;
-    [figure addSubview:hatTop];
-
-    for (NSNumber *x in @[@18,@28]) {
-        UIView *eye = [[UIView alloc] initWithFrame:CGRectMake(x.doubleValue, 19, 3, 3)];
-        eye.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
-        eye.layer.cornerRadius = 1.5;
-        [figure addSubview:eye];
-    }
-    UIView *nose = [[UIView alloc] initWithFrame:CGRectMake(28, 24, 9, 3)];
-    nose.backgroundColor = [UIColor colorWithRed:1 green:0.48 blue:0.12 alpha:1];
-    nose.layer.cornerRadius = 1.5;
-    [figure addSubview:nose];
-
-    UIView *scarf = [[UIView alloc] initWithFrame:CGRectMake(10, 34, 29, 4)];
-    scarf.backgroundColor = [UIColor colorWithRed:0.72 green:0.19 blue:0.22 alpha:1];
-    scarf.layer.cornerRadius = 2;
-    [figure addSubview:scarf];
-    UIView *scarfTail = [[UIView alloc] initWithFrame:CGRectMake(32, 35, 4, 10)];
-    scarfTail.backgroundColor = scarf.backgroundColor;
-    scarfTail.layer.cornerRadius = 2;
-    [figure addSubview:scarfTail];
-
-    UIView *leftArm = [[UIView alloc] initWithFrame:CGRectMake(0, 43, 13, 2)];
-    leftArm.backgroundColor = [UIColor colorWithRed:0.36 green:0.23 blue:0.15 alpha:1];
-    leftArm.layer.cornerRadius = 1;
+    UIColor *hatColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.29 alpha:1];
+    part(CGRectMake(8, 7, 31, 5), hatColor, 2);
+    part(CGRectMake(15, 0, 17, 10), hatColor, 2);
+    for (NSNumber *x in @[@18,@28]) part(CGRectMake(x.doubleValue, 19, 3, 3), UIColor.darkGrayColor, 1.5);
+    part(CGRectMake(28, 24, 9, 3), [UIColor colorWithRed:1 green:0.48 blue:0.12 alpha:1], 1.5);
+    UIColor *scarfColor = [UIColor colorWithRed:0.72 green:0.19 blue:0.22 alpha:1];
+    part(CGRectMake(10, 34, 29, 4), scarfColor, 2);
+    part(CGRectMake(32, 35, 4, 10), scarfColor, 2);
+    UIView *leftArm = part(CGRectMake(0, 43, 13, 2), [UIColor colorWithRed:0.36 green:0.23 blue:0.15 alpha:1], 1);
     leftArm.transform = CGAffineTransformMakeRotation(-0.25);
-    [figure addSubview:leftArm];
-    UIView *rightArm = [[UIView alloc] initWithFrame:CGRectMake(35, 42, 13, 2)];
-    rightArm.backgroundColor = leftArm.backgroundColor;
-    rightArm.layer.cornerRadius = 1;
+    UIView *rightArm = part(CGRectMake(35, 42, 13, 2), leftArm.backgroundColor, 1);
     rightArm.transform = CGAffineTransformMakeRotation(0.25);
-    [figure addSubview:rightArm];
+    for (NSInteger i = 0; i < 2; i++) part(CGRectMake(22, 40 + i * 9, 3, 3), UIColor.darkGrayColor, 1.5);
 
-    for (NSInteger i = 0; i < 2; i++) {
-        UIView *button = [[UIView alloc] initWithFrame:CGRectMake(22, 40 + i * 9, 3, 3)];
-        button.backgroundColor = [UIColor darkGrayColor];
-        button.layer.cornerRadius = 1.5;
-        [figure addSubview:button];
-    }
     [self addSubview:figure];
     self.snowman = figure;
+}
+
+- (void)meltSnowman {
+    if (![SnowSettings isSnowmanEnabled]) return;
+    self.weatherAnimating = YES;
+    self.snowmanVisible = YES;
+    self.snowman.alpha = 1;
+    for (NSUInteger i = 0; i < self.snowmanParts.count; i++) {
+        UIView *piece = self.snowmanParts[i];
+        CGFloat delay = i * 0.075;
+        [UIView animateWithDuration:0.42 delay:delay options:UIViewAnimationOptionCurveEaseIn animations:^{
+            piece.alpha = 0;
+            piece.transform = CGAffineTransformMakeTranslation((i % 2 ? 9 : -9), 28 + (CGFloat)i * 1.4);
+        } completion:nil];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((self.snowmanParts.count * 0.075 + 0.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.snowman.alpha = 0;
+        self.weatherAnimating = NO;
+    });
+}
+
+- (void)rebuildSnowman {
+    if (![SnowSettings isSnowmanEnabled]) return;
+    self.weatherAnimating = YES;
+    self.snowmanVisible = YES;
+    self.snowman.alpha = 1;
+    for (NSUInteger i = 0; i < self.snowmanParts.count; i++) {
+        UIView *piece = self.snowmanParts[i];
+        piece.alpha = 0;
+        piece.transform = CGAffineTransformMakeTranslation((i % 2 ? 9 : -9), 28 + (CGFloat)i * 1.4);
+        CGFloat delay = i * 0.11;
+        [UIView animateWithDuration:0.38 delay:delay options:UIViewAnimationOptionCurveEaseOut animations:^{
+            piece.alpha = 1;
+            piece.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((self.snowmanParts.count * 0.11 + 0.45) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.weatherAnimating = NO;
+        self.nextSnowmanTime = CACurrentMediaTime() + 8.0;
+    });
 }
 
 - (void)createParticles:(NSUInteger)count {
@@ -184,11 +199,11 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
             CMAcceleration a = data.userAcceleration;
             CGFloat shake = sqrt(a.x*a.x + a.y*a.y + a.z*a.z);
             CFTimeInterval now = CACurrentMediaTime();
-            if (shake > 1.65 && weakSelf.shakeArmed && now - weakSelf.lastShakeTime > 1.15) {
+            if (shake > 1.15 && weakSelf.shakeArmed && now - weakSelf.lastShakeTime > 1.25) {
                 weakSelf.shakeArmed = NO;
                 weakSelf.lastShakeTime = now;
                 [weakSelf toggleWeather];
-            } else if (shake < 0.55) {
+            } else if (shake < 0.35) {
                 weakSelf.shakeArmed = YES;
             }
         }];
@@ -210,23 +225,20 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
 - (void)toggleWeather {
     self.raining = !self.raining;
-    CGFloat height = self.bounds.size.height;
     if (self.raining) {
-        for (SnowParticle *p in self.particles) {
-            p.speed = 250.0 + arc4random_uniform(100);
-            p.velocityX += self.wind * 0.35;
-        }
+        // Remove the snow layer immediately so rain is visually distinct.
+        [self.particles removeAllObjects];
+        [self meltSnowman];
     } else {
-        // On the second shake, send every remaining raindrop rapidly off-screen.
-        // Rain spawning stops because raining is now false; only clean snowfall remains.
+        // Clear rain generation first; existing drops are flushed off-screen.
         for (SnowParticle *drop in self.rainParticles) {
-            drop.speed = MAX(drop.speed, 900.0) + 250.0 + arc4random_uniform(350);
+            drop.speed = MAX(drop.speed, 950.0) + 300.0 + arc4random_uniform(350);
             drop.velocityX = self.wind * 0.12 - 12.0;
         }
         [self.particles removeAllObjects];
         [self createParticles:(NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220)];
+        [self rebuildSnowman];
     }
-    (void)height;
 }
 
 - (void)step:(CADisplayLink *)link {
@@ -269,8 +281,8 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         while (self.particles.count > desiredCount) [self.particles removeObjectAtIndex:0];
     }
 
-    if (self.raining && self.rainParticles.count < 78) {
-        NSUInteger add = MIN(4, 78 - self.rainParticles.count);
+    if (self.raining && self.rainParticles.count < 110) {
+        NSUInteger add = MIN(7, 110 - self.rainParticles.count);
         for (NSUInteger i = 0; i < add; i++) {
             SnowParticle *drop = [SnowParticle new];
             drop.position = CGPointMake(arc4random_uniform((uint32_t)MAX(1, (NSInteger)width)), -8 - arc4random_uniform(80));
@@ -296,7 +308,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     if (![SnowSettings isSnowmanEnabled]) {
         self.snowman.alpha = 0;
         self.snowmanVisible = NO;
-    } else if (!self.snowmanVisible && now >= self.nextSnowmanTime) {
+    } else if (!self.raining && !self.weatherAnimating && !self.snowmanVisible && now >= self.nextSnowmanTime) {
         [self showSnowman];
     }
 }
