@@ -265,7 +265,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     }
     if (!self.raining) {
         while (self.particles.count < desiredCount) [self createParticles:1];
-        while (self.particles.count > desiredCount) [self.particles removeLastObject];
+        while (self.particles.count > desiredCount) [self.particles removeObjectAtIndex:0];
     }
 
     if (self.raining && self.rainParticles.count < 78) {
