@@ -25,6 +25,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
 @property(nonatomic,strong) NSMutableArray<SnowParticle *> *swipeParticles;
 @property(nonatomic,strong) NSMutableArray<UIPanGestureRecognizer *> *panRecognizers;
+@property(nonatomic,strong) NSMutableSet<NSValue *> *sweptSurfacePointers;
 @property(nonatomic,strong) CAShapeLayer *snowLayer;
 @property(nonatomic,strong) CAShapeLayer *accumulationLayer;
 @property(nonatomic,strong) UIView *snowman;
@@ -51,6 +52,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         _particles = [NSMutableArray array];
         _swipeParticles = [NSMutableArray array];
         _panRecognizers = [NSMutableArray array];
+        _sweptSurfacePointers = [NSMutableSet set];
         _snowLayer = [CAShapeLayer layer];
         // Draw the flakes as soft, fine lines rather than invisible zero-width paths.
         _snowLayer.fillColor = UIColor.clearColor.CGColor;
@@ -334,6 +336,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         ((hasBackground || hasImage || view.layer.contents != nil) &&
          w >= 100.0 && h >= 48.0 && h <= 320.0));
     if (isSurface) {
+        if ([self.sweptSurfacePointers containsObject:[NSValue valueWithNonretainedObject:view]]) return;
         CGRect local = [view convertRect:view.bounds toView:hostWindow];
         CGRect rect = CGRectIntersection([hostWindow convertRect:local toWindow:self.window], self.bounds);
         if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect) && CGRectGetWidth(rect) >= 40.0) {
@@ -377,6 +380,30 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     if (pan.state != UIGestureRecognizerStateBegan) return;
     CGPoint point = [pan locationInView:self];
     CGPoint velocity = [pan velocityInView:self];
+
+    // Temporarily remove the snow cap from the surface being swiped, so the
+    // powder burst looks like the snow was brushed off that actual object.
+    for (UIWindow *hostWindow in self.window.windowScene.windows) {
+        if (hostWindow == self.window || hostWindow.hidden || !hostWindow.rootViewController.view) continue;
+        CGPoint inHost = [self convertPoint:point toView:hostWindow];
+        UIView *hit = [hostWindow hitTest:inHost withEvent:nil];
+        for (UIView *candidate = hit; candidate && candidate != hostWindow.rootViewController.view; candidate = candidate.superview) {
+            UIColor *bg = candidate.backgroundColor;
+            BOOL visible = bg && CGColorGetAlpha(bg.CGColor) > 0.14;
+            if (candidate.bounds.size.width >= 100.0 && candidate.bounds.size.height >= 48.0 && visible) {
+                NSValue *key = [NSValue valueWithNonretainedObject:candidate];
+                [self.sweptSurfacePointers addObject:key];
+                [self refreshAccumulation];
+                __weak typeof(self) weakSelf = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [weakSelf.sweptSurfacePointers removeObject:key];
+                    [weakSelf refreshAccumulation];
+                });
+                break;
+            }
+        }
+    }
+
     // Push nearby flakes away from the finger and create a short-lived powder burst.
     for (SnowParticle *p in self.particles) {
         CGFloat dx = p.position.x - point.x, dy = p.position.y - point.y;
@@ -389,11 +416,11 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     }
     for (NSInteger i = 0; i < 16; i++) {
         SnowParticle *p = [SnowParticle new];
-        p.position = CGPointMake(point.x + (arc4random_uniform(61) - 30),
-                                 point.y + (arc4random_uniform(31) - 15));
+        p.position = CGPointMake(point.x + ((CGFloat)arc4random_uniform(61) - 30.0),
+                                 point.y + ((CGFloat)arc4random_uniform(31) - 15.0));
         p.radius = 1.0 + arc4random_uniform(16) / 10.0;
         p.speed = 18.0 + arc4random_uniform(48);
-        p.velocityX = velocity.x * 0.10 + (arc4random_uniform(200) - 100);
+        p.velocityX = velocity.x * 0.10 + ((CGFloat)arc4random_uniform(200) - 100.0);
         p.phase = arc4random_uniform(628) / 100.0;
         p.rotation = 0;
         p.rotationSpeed = -3.0 + arc4random_uniform(600) / 100.0;
