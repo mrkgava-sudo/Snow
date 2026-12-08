@@ -290,38 +290,44 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 
     CGFloat backgroundAlpha = view.layer.backgroundColor
         ? CGColorGetAlpha(view.layer.backgroundColor) : 0.0;
-    BOOL hasImage = [view isKindOfClass:UIImageView.class] &&
-                    ((UIImageView *)view).image != nil;
     BOOL isEffect = [view isKindOfClass:UIVisualEffectView.class];
-    BOOL hasSurface = backgroundAlpha > 0.08 || hasImage || isEffect ||
-                      view.layer.contents != nil;
+    NSString *className = NSStringFromClass(view.class).lowercaseString;
+    BOOL namedPanel = [className containsString:@"panel"] ||
+                      [className containsString:@"sheet"] ||
+                      [className containsString:@"popover"] ||
+                      [className containsString:@"card"];
+    BOOL isControl = [view isKindOfClass:UIControl.class] ||
+                     [view isKindOfClass:UIScrollView.class] ||
+                     [view isKindOfClass:UIStackView.class];
+    BOOL roundedSurface = view.layer.cornerRadius >= 5.0 &&
+                          view.bounds.size.width >= 120.0 &&
+                          view.bounds.size.height >= 60.0;
+    BOOL hasPanelSurface = !isControl &&
+                           (namedPanel || ((roundedSurface || isEffect) &&
+                            backgroundAlpha > 0.12));
 
-    if (hasSurface && view.bounds.size.width >= 42.0 &&
-        view.bounds.size.height >= 12.0) {
-        CGRect inWindow = [view convertRect:view.bounds toView:self.window];
-        CGRect rect = [self.window convertRect:inWindow toView:self];
+    if (hasPanelSurface && view.bounds.size.width >= 120.0 &&
+        view.bounds.size.height >= 60.0) {
+        // Convert through screen coordinates because the overlay and app
+        // are hosted in separate passthrough windows.
+        CGRect screenRect = [view convertRect:view.bounds toView:nil];
+        CGRect rect = [self.window convertRect:screenRect fromWindow:nil];
         CGRect clipped = CGRectIntersection(rect, self.bounds);
         BOOL nearlyFullScreen = rect.size.width > self.bounds.size.width * 0.94 &&
                                 rect.size.height > self.bounds.size.height * 0.92;
 
         if (!CGRectIsNull(clipped) && !CGRectIsEmpty(clipped) &&
             !nearlyFullScreen && rect.origin.y >= -1.0 &&
-            clipped.size.width >= 38.0) {
+            clipped.size.width >= 110.0) {
             CGFloat x = clipped.origin.x;
             CGFloat y = rect.origin.y;
             CGFloat width = clipped.size.width;
-            CGFloat depth = SnowClamp(rect.size.height * 0.025, 1.1, 2.2);
-            CGFloat inset = MIN(3.0, width * 0.04);
+            CGFloat inset = MIN(5.0, width * 0.025);
 
-            // A shallow, slightly uneven cap: no particles, physics or
-            // per-frame layout work are needed for this surface.
-            [path moveToPoint:CGPointMake(x + inset, y + 0.25)];
-            [path addCurveToPoint:CGPointMake(x + width - inset, y + 0.25)
-                    controlPoint:CGPointMake(x + width * 0.52, y - depth * 0.42)];
-            [path addLineToPoint:CGPointMake(x + width - inset, y + depth * 0.72)];
-            [path addCurveToPoint:CGPointMake(x + inset, y + depth * 0.72)
-                    controlPoint:CGPointMake(x + width * 0.48, y + depth * 1.08)];
-            [path closePath];
+            // A one-point snow trace only on the panel's upper edge.
+            [path moveToPoint:CGPointMake(x + inset, y + 0.35)];
+            [path addQuadCurveToPoint:CGPointMake(x + width - inset, y + 0.35)
+                         controlPoint:CGPointMake(x + width * 0.5, y - 0.25)];
             (*count)++;
         }
     }
