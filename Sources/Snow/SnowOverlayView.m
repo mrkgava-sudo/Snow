@@ -35,6 +35,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CGFloat targetWind;
 @property(nonatomic) CGFloat gravityX;
 @property(nonatomic) CGFloat gravityY;
+@property(nonatomic) CGFloat gravityZ;
 @property(nonatomic) CFTimeInterval nextSnowmanTime;
 @property(nonatomic) BOOL snowmanVisible;
 @property(nonatomic) CFTimeInterval previousFrameTimestamp;
@@ -111,7 +112,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     head.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
     head.layer.borderWidth = 0.7;
 
-    UIColor *hatColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.29 alpha:1];
+    UIColor *hatColor = [UIColor colorWithRed:0.19 green:0.19 blue:0.19 alpha:1];
     part(CGRectMake(8, 7, 31, 5), hatColor, 2);
     part(CGRectMake(15, 0, 17, 10), hatColor, 2);
     for (NSNumber *x in @[@18,@28]) part(CGRectMake(x.doubleValue, 19, 3, 3), UIColor.darkGrayColor, 1.5);
@@ -206,8 +207,36 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         __weak typeof(self) weakSelf = self;
         [self.motion startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *data, NSError *error) {
             if (!data || error) return;
-            weakSelf.gravityX = SnowClamp(data.gravity.x, -1, 1);
-            weakSelf.gravityY = SnowClamp(-data.gravity.y, -1, 1);
+            // Convert device gravity into screen coordinates so tilt works in
+            // portrait, upside-down portrait and both landscape orientations.
+            CGFloat gx = data.gravity.x;
+            CGFloat gy = data.gravity.y;
+            UIInterfaceOrientation orientation = UIInterfaceOrientationPortrait;
+            if (@available(iOS 13.0, *)) {
+                UIWindowScene *scene = (UIWindowScene *)UIApplication.sharedApplication.connectedScenes.anyObject;
+                if ([scene isKindOfClass:UIWindowScene.class]) orientation = scene.interfaceOrientation;
+            }
+            switch (orientation) {
+                case UIInterfaceOrientationLandscapeLeft:
+                    weakSelf.gravityX = SnowClamp(gy, -1, 1);
+                    weakSelf.gravityY = SnowClamp(-gx, -1, 1);
+                    break;
+                case UIInterfaceOrientationLandscapeRight:
+                    weakSelf.gravityX = SnowClamp(-gy, -1, 1);
+                    weakSelf.gravityY = SnowClamp(gx, -1, 1);
+                    break;
+                case UIInterfaceOrientationPortraitUpsideDown:
+                    weakSelf.gravityX = SnowClamp(-gx, -1, 1);
+                    weakSelf.gravityY = SnowClamp(gy, -1, 1);
+                    break;
+                default:
+                    weakSelf.gravityX = SnowClamp(gx, -1, 1);
+                    weakSelf.gravityY = SnowClamp(-gy, -1, 1);
+                    break;
+            }
+            // The third axis adds a subtle response when tilting the phone
+            // toward/away from the screen, instead of ignoring that movement.
+            weakSelf.gravityZ = SnowClamp(data.gravity.z, -1, 1);
             CMAcceleration a = data.userAcceleration;
             CGFloat shake = sqrt(a.x*a.x + a.y*a.y + a.z*a.z);
             CFTimeInterval now = CACurrentMediaTime();
@@ -265,7 +294,7 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
     self.previousFrameTimestamp = now;
     if (arc4random_uniform(500) == 0) self.targetWind = -24 + arc4random_uniform(4800) / 100.0;
     CGFloat windScale = [SnowSettings windStrength];
-    CGFloat windTarget = (self.targetWind + self.gravityX * 78) * windScale;
+    CGFloat windTarget = (self.targetWind + self.gravityX * 78 + self.gravityZ * 22) * windScale;
     self.wind += (windTarget - self.wind) * MIN(1, dt * 1.45);
 
     NSUInteger desiredCount = (NSUInteger)SnowClamp(round(105.0 * [SnowSettings intensity]), 26, 220);
@@ -276,10 +305,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         p.phase += dt * (0.7 + p.speed / 80.0);
         p.rotation += p.rotationSpeed * dt;
         CGFloat sway = sin(p.phase) * (5 + p.radius * 2);
-        CGFloat desiredVx = self.wind + p.drift + self.gravityX * 48 + sway;
+        CGFloat desiredVx = self.wind + p.drift + self.gravityX * 66 + self.gravityZ * 18 + sway;
         p.velocityX += (desiredVx - p.velocityX) * MIN(1, dt * 3.2);
         p.position = CGPointMake(p.position.x + p.velocityX * dt,
-                                 p.position.y + (self.raining ? p.speed : p.speed + self.gravityY * 27) * dt);
+                                 p.position.y + (self.raining ? p.speed : p.speed + self.gravityY * 46 + self.gravityZ * 16) * dt);
         if (p.position.y > height + 12 || p.position.x < -18 || p.position.x > width + 18) {
             if (self.raining) [self.particles removeObject:p];
             else [self resetParticle:p randomY:NO];
