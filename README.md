@@ -17,11 +17,13 @@ A jailbreak-free, per-app winter overlay for iOS. Snow is built as an injectable
 
 ## Build
 
-Pushes to `main` and manual workflow dispatch run the iOS build on GitHub Actions. The workflow compiles an arm64 device dylib using the Xcode iPhoneOS SDK and uploads `Snow.dylib` as an artifact.
+Pushes to `main` and manual workflow dispatch run the iOS build on GitHub Actions. The workflow compiles an arm64 device dylib using the Xcode iPhoneOS SDK, packages it as `Snow_1.0.0_iphoneos-arm.deb`, and uploads both files as artifacts.
 
 ## Injection
 
-Inject the built `Snow.dylib` into a compatible app bundle during a signing workflow. The host app must be re-signed after modification. Compatibility depends on the target app, iOS version, signing method, and injection tool. LiveContainer and E-Sign workflows are not identical; this repository produces the library, not a universal installer.
+**Jailbreak:** install `Snow_1.0.0_iphoneos-arm.deb` with a package manager such as Sileo or Zebra on a jailbroken device with ElleKit or MobileSubstrate. The package installs the library and its injection filter under `/Library/MobileSubstrate/DynamicLibraries`.
+
+**Non-jailbreak signing:** the `.deb` is not an IPA and cannot grant a jailed app permission to load an arbitrary system tweak. If iSign offers a Debian-package installer, it can only install the package in an environment where tweak injection and the required substrate are already supported. Otherwise, use the `Snow.dylib` artifact and an app-injection/signing workflow for a compatible app. Compatibility depends on the target app, iOS version, signing method, and injection tool.
 
 ## Project layout
 
