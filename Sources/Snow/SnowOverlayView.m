@@ -1,0 +1,220 @@
+#import "SnowOverlayView.h"
+#import <QuartzCore/QuartzCore.h>
+#import <CoreMotion/CoreMotion.h>
+#import <math.h>
+
+static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fmax(lo, v)); }
+
+@interface SnowParticle : NSObject
+@property(nonatomic) CGPoint position;
+@property(nonatomic) CGFloat radius;
+@property(nonatomic) CGFloat speed;
+@property(nonatomic) CGFloat drift;
+@property(nonatomic) CGFloat phase;
+@property(nonatomic) CGFloat rotation;
+@property(nonatomic) CGFloat rotationSpeed;
+@property(nonatomic) CGFloat opacity;
+@end
+@implementation SnowParticle @end
+
+@interface SnowOverlayView ()
+@property(nonatomic,strong) CADisplayLink *displayLink;
+@property(nonatomic,strong) CMMotionManager *motion;
+@property(nonatomic,strong) NSMutableArray<SnowParticle *> *particles;
+@property(nonatomic,strong) CAShapeLayer *snowLayer;
+@property(nonatomic,strong) UIView *snowman;
+@property(nonatomic,strong) NSDate *lastFrame;
+@property(nonatomic) CGFloat wind;
+@property(nonatomic) CGFloat targetWind;
+@property(nonatomic) CGFloat gravityX;
+@property(nonatomic) CGFloat gravityY;
+@property(nonatomic) CFTimeInterval nextSnowmanTime;
+@property(nonatomic) BOOL snowmanVisible;
+@end
+
+@implementation SnowOverlayView
+
++ (Class)layerClass { return [CALayer class]; }
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = NO;
+        self.opaque = NO;
+        _particles = [NSMutableArray array];
+        _snowLayer = [CAShapeLayer layer];
+        _snowLayer.fillColor = UIColor.whiteColor.CGColor;
+        _snowLayer.strokeColor = UIColor.clearColor.CGColor;
+        [self.layer addSublayer:_snowLayer];
+        [self buildSnowman];
+        [self createParticles:105];
+    }
+    return self;
+}
+
+- (void)buildSnowman {
+    UIView *figure = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 48, 65)];
+    figure.userInteractionEnabled = NO;
+    figure.alpha = 0;
+    figure.layer.shadowColor = UIColor.blackColor.CGColor;
+    figure.layer.shadowOpacity = 0.18;
+    figure.layer.shadowRadius = 3;
+    figure.layer.shadowOffset = CGSizeMake(0, 1);
+
+    UIView *(^ball)(CGRect) = ^UIView *(CGRect rect) {
+        UIView *v = [[UIView alloc] initWithFrame:rect];
+        v.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1];
+        v.layer.cornerRadius = rect.size.width / 2;
+        v.layer.borderColor = [UIColor colorWithWhite:0.83 alpha:1].CGColor;
+        v.layer.borderWidth = 0.7;
+        [figure addSubview:v];
+        return v;
+    };
+    ball(CGRectMake(4, 34, 39, 39));
+    ball(CGRectMake(9, 10, 29, 29));
+
+    UIView *hat = [[UIView alloc] initWithFrame:CGRectMake(8, 7, 31, 5)];
+    hat.backgroundColor = [UIColor colorWithRed:0.16 green:0.22 blue:0.29 alpha:1];
+    hat.layer.cornerRadius = 2;
+    [figure addSubview:hat];
+    UIView *hatTop = [[UIView alloc] initWithFrame:CGRectMake(15, 0, 17, 10)];
+    hatTop.backgroundColor = hat.backgroundColor;
+    hatTop.layer.cornerRadius = 2;
+    [figure addSubview:hatTop];
+
+    for (NSNumber *x in @[@18,@28]) {
+        UIView *eye = [[UIView alloc] initWithFrame:CGRectMake(x.doubleValue, 19, 3, 3)];
+        eye.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
+        eye.layer.cornerRadius = 1.5;
+        [figure addSubview:eye];
+    }
+    UIView *nose = [[UIView alloc] initWithFrame:CGRectMake(28, 24, 9, 3)];
+    nose.backgroundColor = [UIColor colorWithRed:1 green:0.48 blue:0.12 alpha:1];
+    nose.layer.cornerRadius = 1.5;
+    [figure addSubview:nose];
+
+    for (NSInteger i = 0; i < 2; i++) {
+        UIView *button = [[UIView alloc] initWithFrame:CGRectMake(22, 40 + i * 9, 3, 3)];
+        button.backgroundColor = [UIColor darkGrayColor];
+        button.layer.cornerRadius = 1.5;
+        [figure addSubview:button];
+    }
+    [self addSubview:figure];
+    self.snowman = figure;
+}
+
+- (void)createParticles:(NSUInteger)count {
+    for (NSUInteger i = 0; i < count; i++) {
+        SnowParticle *p = [SnowParticle new];
+        [self resetParticle:p randomY:YES];
+        [self.particles addObject:p];
+    }
+}
+
+- (void)resetParticle:(SnowParticle *)p randomY:(BOOL)randomY {
+    CGFloat w = MAX(self.bounds.size.width, UIScreen.mainScreen.bounds.size.width);
+    CGFloat h = MAX(self.bounds.size.height, UIScreen.mainScreen.bounds.size.height);
+    p.position = CGPointMake((CGFloat)arc4random_uniform((uint32_t)MAX(1, (NSInteger)w)), randomY ? (CGFloat)arc4random_uniform((uint32_t)MAX(1, (NSInteger)h)) : -8);
+    p.radius = 0.8 + (arc4random_uniform(100) / 100.0) * 2.2;
+    p.speed = 22 + (arc4random_uniform(100) / 100.0) * 54;
+    p.drift = -9 + (arc4random_uniform(100) / 100.0) * 18;
+    p.phase = arc4random_uniform(628) / 100.0;
+    p.rotation = 0;
+    p.rotationSpeed = -2 + (arc4random_uniform(100) / 100.0) * 4;
+    p.opacity = 0.35 + (arc4random_uniform(100) / 100.0) * 0.6;
+}
+
+- (void)start {
+    if (self.displayLink) return;
+    self.lastFrame = [NSDate date];
+    self.nextSnowmanTime = CACurrentMediaTime() + 2.0;
+    self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)];
+    if (@available(iOS 15.0, *)) self.displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
+    [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+
+    self.motion = [CMMotionManager new];
+    if (self.motion.isDeviceMotionAvailable) {
+        self.motion.deviceMotionUpdateInterval = 1.0 / 30.0;
+        __weak typeof(self) weakSelf = self;
+        [self.motion startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *data, NSError *error) {
+            if (!data || error) return;
+            weakSelf.gravityX = SnowClamp(data.gravity.x, -1, 1);
+            weakSelf.gravityY = SnowClamp(-data.gravity.y, -1, 1);
+        }];
+    }
+}
+
+- (void)stop {
+    [self.displayLink invalidate];
+    self.displayLink = nil;
+    [self.motion stopDeviceMotionUpdates];
+    self.motion = nil;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.snowLayer.frame = self.bounds;
+    self.snowman.frame = CGRectMake(MAX(4, self.bounds.size.width - 54), self.bounds.size.height - 66, 48, 65);
+}
+
+- (void)step:(CADisplayLink *)link {
+    CFTimeInterval now = link.timestamp;
+    CGFloat dt = self.lastFrame ? SnowClamp(now - self.lastFrame.timeIntervalSince1970, 0.001, 0.04) : 1.0/60.0;
+    // NSDate and CACurrentMediaTime use different clocks; use the display-link delta after the first frame.
+    static CFTimeInterval previous = 0;
+    dt = previous > 0 ? SnowClamp(now - previous, 0.001, 0.04) : 1.0/60.0;
+    previous = now;
+    self.lastFrame = [NSDate date];
+
+    if (arc4random_uniform(500) == 0) self.targetWind = -24 + arc4random_uniform(4800) / 100.0;
+    CGFloat windTarget = self.targetWind + self.gravityX * 34;
+    self.wind += (windTarget - self.wind) * MIN(1, dt * 0.75);
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
+    for (SnowParticle *p in self.particles) {
+        p.phase += dt * (0.7 + p.speed / 80.0);
+        p.rotation += p.rotationSpeed * dt;
+        CGFloat sway = sin(p.phase) * (5 + p.radius * 2);
+        // Velocity eases toward wind + device tilt, giving the flakes visible inertia.
+        CGFloat vx = self.wind + p.drift + self.gravityX * 22;
+        p.position = CGPointMake(p.position.x + (vx + sway - (p.position.x - (p.position.x + vx*dt)) / MAX(dt,0.001) * 0.12) * dt,
+                                 p.position.y + (p.speed + self.gravityY * 12) * dt);
+        if (p.position.y > height + 8 || p.position.x < -12 || p.position.x > width + 12) {
+            [self resetParticle:p randomY:NO];
+            continue;
+        }
+        CGFloat r = p.radius;
+        [path moveToPoint:CGPointMake(p.position.x - r, p.position.y)];
+        [path addQuadCurveToPoint:CGPointMake(p.position.x + r, p.position.y) controlPoint:CGPointMake(p.position.x, p.position.y - r * 0.35)];
+        [path addQuadCurveToPoint:CGPointMake(p.position.x - r, p.position.y) controlPoint:CGPointMake(p.position.x, p.position.y + r * 0.35)];
+    }
+    self.snowLayer.path = path.CGPath;
+    self.snowLayer.opacity = 1;
+
+    if (!self.snowmanVisible && now >= self.nextSnowmanTime) [self showSnowman];
+}
+
+- (void)showSnowman {
+    self.snowmanVisible = YES;
+    self.snowman.transform = CGAffineTransformMakeTranslation(0, 58);
+    [UIView animateWithDuration:0.65 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.35 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.snowman.alpha = 1;
+        self.snowman.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL finished) {
+        [UIView animateWithDuration:0.35 delay:1.9 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.snowman.transform = CGAffineTransformMakeTranslation(0, 5) ;
+        } completion:^(BOOL done) {
+            [UIView animateWithDuration:0.45 animations:^{
+                self.snowman.alpha = 0;
+                self.snowman.transform = CGAffineTransformMakeTranslation(0, 62);
+            } completion:^(BOOL ended) {
+                self.snowmanVisible = NO;
+                self.nextSnowmanTime = CACurrentMediaTime() + 5.0 + arc4random_uniform(700) / 100.0;
+            }];
+        }];
+    }];
+}
+
+- (void)dealloc { [self stop]; }
+@end
