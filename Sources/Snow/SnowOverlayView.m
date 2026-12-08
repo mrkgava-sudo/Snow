@@ -35,9 +35,10 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
 @property(nonatomic) CFTimeInterval nextSnowmanTime;
 @property(nonatomic) BOOL snowmanVisible;
 @property(nonatomic) CFTimeInterval previousFrameTimestamp;
-@property(nonatomic) BOOL rainMode;
+@property(nonatomic,strong) NSMutableArray<SnowParticle *> *rainParticles;
+@property(nonatomic) BOOL raining;
+@property(nonatomic) BOOL shakeArmed;
 @property(nonatomic) CFTimeInterval lastShakeTime;
-@property(nonatomic) CFTimeInterval transitionUntil;
 @end
 
 @implementation SnowOverlayView
@@ -50,7 +51,9 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
         self.userInteractionEnabled = NO;
         self.opaque = NO;
         _particles = [NSMutableArray array];
-                _snowLayer = [CAShapeLayer layer];
+        _rainParticles = [NSMutableArray array];
+        _shakeArmed = YES;
+        _snowLayer = [CAShapeLayer layer];
         // Draw the flakes as soft, fine lines rather than invisible zero-width paths.
         _snowLayer.fillColor = UIColor.clearColor.CGColor;
         _snowLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.94].CGColor;
@@ -187,14 +190,6 @@ static CGFloat SnowClamp(CGFloat v, CGFloat lo, CGFloat hi) { return fmin(hi, fm
                 [weakSelf toggleWeather];
             } else if (shake < 0.55) {
                 weakSelf.shakeArmed = YES;
-            }
-            double acceleration = sqrt(data.userAcceleration.x * data.userAcceleration.x +
-                                       data.userAcceleration.y * data.userAcceleration.y +
-                                       data.userAcceleration.z * data.userAcceleration.z);
-            CFTimeInterval now = CACurrentMediaTime();
-            if (acceleration > 1.55 && now - weakSelf.lastShakeTime > 1.0) {
-                weakSelf.lastShakeTime = now;
-                [weakSelf togglePrecipitation];
             }
         }];
     }
